@@ -84,7 +84,19 @@ button { cursor: pointer; }
 .panel-toggles .icon-btn.off { opacity: .45; }
 
 /* ---- layout ---- */
-.studio { display: grid; grid-template-columns: var(--rail-w) 300px minmax(0, 1fr) 320px; height: calc(100% - var(--topbar-h) - var(--status-h)); }
+.studio { display: grid; grid-template-columns: var(--rail-w) var(--left-w, 300px) minmax(0, 1fr) var(--right-w, 320px); height: calc(100% - var(--topbar-h) - var(--status-h)); }
+/* Wide left panel for the editor modes (set via data-mode on the grid). */
+.studio[data-mode="code"], .studio[data-mode="spec"] { --left-w: 560px; }
+.studio[data-mode="svg"] { --left-w: 520px; }
+/* Desktop panel collapse (the top-bar toggles). Scoped to desktop so it can
+ * never hide the mobile slide-over drawers. */
+@media (min-width: 901px) {
+  .studio.hide-left { grid-template-columns: var(--rail-w) 0 minmax(0, 1fr) var(--right-w, 320px); }
+  .studio.hide-left .panel.left { border-right-width: 0; visibility: hidden; }
+  .studio.hide-right { grid-template-columns: var(--rail-w) var(--left-w, 300px) minmax(0, 1fr) 0; }
+  .studio.hide-right .panel.right { border-left-width: 0; visibility: hidden; }
+  .studio.hide-left.hide-right { grid-template-columns: var(--rail-w) 0 minmax(0, 1fr) 0; }
+}
 .panel { background: var(--panel); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .panel.left { border-right: 1px solid var(--line); }
 .panel.right { border-left: 1px solid var(--line); }
@@ -270,7 +282,9 @@ details.item summary .t { flex: 1; overflow: hidden; text-overflow: ellipsis; wh
 
 /* ---- responsive ---- */
 @media (max-width: 1180px) {
-  .studio { grid-template-columns: var(--rail-w) 260px minmax(0, 1fr) 290px; }
+  .studio { --left-w: 260px; --right-w: 290px; }
+  .studio[data-mode="code"], .studio[data-mode="spec"] { --left-w: 480px; }
+  .studio[data-mode="svg"] { --left-w: 440px; }
 }
 @media (max-width: 900px) {
   .studio { grid-template-columns: minmax(0, 1fr); height: calc(100% - var(--topbar-h) - 58px); }

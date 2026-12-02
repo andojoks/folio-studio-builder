@@ -12,11 +12,6 @@ import { mountSpecUI } from './specUI.js';
 
 const MODE_UI = { designer: mountDesignerUI, library: mountLibraryUI, svg: mountSvgUI, code: mountCodeUI, spec: mountSpecUI };
 const MODE_ICON = { library: 'library', designer: 'designer', svg: 'svg', code: 'code', spec: 'spec' };
-const LEFT_WIDTH = {
-  code: '68px 560px minmax(0, 1fr) 320px',
-  spec: '68px 560px minmax(0, 1fr) 320px',
-  svg: '68px 520px minmax(0, 1fr) 320px',
-};
 
 const studioEl = $('#studioGrid');   // the .studio grid: per-mode left widths go here
 const left = $('#left'), right = $('#right'), topActions = $('#topActions'), stageExtra = $('#stageExtra');
@@ -44,8 +39,20 @@ function openDrawer(which) {
 function closeDrawers() { openDrawer(null); }
 if (backdrop) backdrop.onclick = closeDrawers;
 const toggleLeft = $('#toggleLeft'), toggleRight = $('#toggleRight');
-if (toggleLeft) { toggleLeft.append(ic('panelLeft')); toggleLeft.onclick = () => openDrawer(left.classList.contains('open') ? null : 'left'); }
-if (toggleRight) { toggleRight.append(ic('panelRight')); toggleRight.onclick = () => openDrawer(right.classList.contains('open') ? null : 'right'); }
+function syncToggleState() {
+  if (toggleLeft) toggleLeft.classList.toggle('off', studioEl.classList.contains('hide-left'));
+  if (toggleRight) toggleRight.classList.toggle('off', studioEl.classList.contains('hide-right'));
+}
+/** The top-bar panel toggles: on mobile they open the slide-over drawer,
+ *  on desktop they collapse / show the panel (hide-left / hide-right). */
+function togglePanel(which) {
+  const panel = which === 'left' ? left : right;
+  if (isMobile()) { openDrawer(panel.classList.contains('open') ? null : which); return; }
+  studioEl.classList.toggle(which === 'left' ? 'hide-left' : 'hide-right');
+  syncToggleState();
+}
+if (toggleLeft) { toggleLeft.append(ic('panelLeft')); toggleLeft.onclick = () => togglePanel('left'); }
+if (toggleRight) { toggleRight.append(ic('panelRight')); toggleRight.onclick = () => togglePanel('right'); }
 
 // ---- mode nav: the side rail (desktop) and the bottom nav (mobile) ----
 function goMode(id) {
@@ -92,7 +99,7 @@ function syncDocName() {
 function mountMode(id) {
   if (unmount) { unmount(); unmount = null; }
   for (const el of [left, right, topActions, stageExtra]) clear(el);
-  studioEl.style.gridTemplateColumns = LEFT_WIDTH[id] || '';
+  studioEl.dataset.mode = id;   // the wide-editor left widths live in CSS
   const mount = MODE_UI[id];
   if (mount) unmount = mount(studio, { left, right, topActions, stageExtra }) || null;
   syncModeNav(id);
