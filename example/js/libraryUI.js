@@ -95,7 +95,7 @@ export function mountLibraryUI(studio, els) {
         h('div', { class: 'chips' }, names.map(n => h('button', { class: 'chip' + (n === lib.getThemeName() ? ' on' : ''), onclick: () => { lib.setTheme(n); drawBody(); } }, n))),
         customNames.length ? h('div', { class: 'chips' }, customNames.map(n => h('span', { class: 'chip-wrap' },
           h('button', { class: 'chip custom' + (n === lib.getThemeName() ? ' on' : ''), onclick: () => { lib.setTheme(n); drawBody(); } }, n),
-          h('button', { class: 'chip-x', title: `Delete the custom theme “${n}”`, onclick: () => { if (confirm(`Delete the custom theme “${n}”?`)) { lib.deleteCustomTheme(n); drawBody(); } } }, '✕')))) : null,
+          h('button', { class: 'chip-x', title: `Delete the custom theme “${n}”`, onclick: () => { if (lib.deleteCustomTheme(n)) { toast(`Deleted the custom theme “${n}”.`); drawBody(); } } }, '✕')))) : null,
         isCustom ? h('p', { class: 'hint' }, 'Custom theme — edits below are saved into it.') : null,
         h('div', { class: 'swatches' }, Object.keys(cur).filter(k => /^#/.test(cur[k])).map(k =>
           h('label', null, colorInput(cur[k], (v) => { lib.setThemeOverride(k, v); }), k))),
