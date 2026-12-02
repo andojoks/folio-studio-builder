@@ -21,12 +21,48 @@ export function toTemplateModule(P, data, measured = {}) {
     const v = `p${pi}`;
     L.push(`    // ---- page ${pi + 1}`, `    const ${v} = doc.addPage();`);
     let gc = 0;
+    const tileItem = (item) => {
+      const a = item.attrs || {};
+      const o = [];
+      if (a.fill) o.push(`fill: ${q(a.fill)}`);
+      if (a.stroke) o.push(`stroke: ${q(a.stroke)}`);
+      if (a['stroke-width'] !== undefined) o.push(`strokeWidth: ${n2(+a['stroke-width'])}`);
+      if (a['stroke-opacity'] !== undefined) o.push(`strokeOpacity: ${n2(+a['stroke-opacity'])}`);
+      const opts = o.length ? `, { ${o.join(', ')} }` : '';
+      switch (item.tag) {
+        case 'path': return `t.path(${q(a.d || '')}${opts})`;
+        case 'rect': return `t.rect(${n2(+a.x || 0)}, ${n2(+a.y || 0)}, ${n2(+a.width || 0)}, ${n2(+a.height || 0)}${opts})`;
+        case 'circle': return `t.circle(${n2(+a.cx || 0)}, ${n2(+a.cy || 0)}, ${n2(+a.r || 0)}${opts})`;
+        case 'ellipse': return `t.ellipse(${n2(+a.cx || 0)}, ${n2(+a.cy || 0)}, ${n2(+a.rx || 0)}, ${n2(+a.ry || 0)}${opts})`;
+        case 'polygon': {
+          const raw = String(a.points || '').trim().split(/[\s,]+/).map(Number).filter(n => Number.isFinite(n));
+          const pts = [];
+          for (let i = 0; i + 1 < raw.length; i += 2) pts.push([raw[i], raw[i + 1]]);
+          return `t.polygon(${JSON.stringify(pts)}${opts})`;
+        }
+        case 'line': return `t.line(${n2(+a.x1 || 0)}, ${n2(+a.y1 || 0)}, ${n2(+a.x2 || 0)}, ${n2(+a.y2 || 0)}${opts})`;
+        default: return null;
+      }
+    };
     const paint = (pt, c) => {
       if (!pt) return q('none');
       if (pt.type === 'solid') return q(pt.color);
+      if (pt.type === 'pattern') {
+        const name = `pat${pi}_${++gc}`;
+        L.push(`    const ${name} = ${c}.pattern(${n2(pt.w)}, ${n2(pt.h)}, (t) => {`);
+        for (const item of pt.items || []) {
+          const code = tileItem(item);
+          if (code) L.push(`      ${code};`);
+        }
+        L.push(`    });`);
+        return name;
+      }
       const name = `grad${pi}_${++gc}`;
       const stops = '[' + pt.stops.map(s => `[${n2(s.o)}, ${q(s.c)}${s.a !== undefined && s.a < 1 ? ', ' + n2(s.a) : ''}]`).join(', ') + ']';
-      L.push(`    const ${name} = ${c}.${pt.type === 'linear' ? 'linearGradient' : 'radialGradient'}(${stops}${pt.type === 'linear' ? `, { angle: ${n2(pt.angle ?? 180)} }` : ''});`);
+      const opts = pt.type === 'linear' ? `, { angle: ${n2(pt.angle ?? 180)} }`
+        : ((pt.cx !== undefined || pt.cy !== undefined || pt.r !== undefined)
+          ? `, { ${[pt.cx !== undefined ? `cx: ${q(pt.cx)}` : '', pt.cy !== undefined ? `cy: ${q(pt.cy)}` : '', pt.r !== undefined ? `r: ${q(pt.r)}` : ''].filter(Boolean).join(', ')} }` : '');
+      L.push(`    const ${name} = ${c}.${pt.type === 'linear' ? 'linearGradient' : 'radialGradient'}(${stops}${opts});`);
       return name;
     };
     if (pg.background) L.push(`    ${v}.background(${paint(pg.background, v)});`);

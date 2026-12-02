@@ -50,11 +50,46 @@ export function polyPoints(x, y, w, h, n, inner) {
 }
 export const dashArr = (d) => String(d || '').split(/[\s,]+/).map(Number).filter(n => n > 0);
 
+/** Replay one captured pattern-tile shape onto the tile canvas. */
+function drawTileItem(t, item) {
+  const a = item.attrs || {};
+  const fill = a.fill && a.fill !== 'none' ? a.fill : 'none';
+  const stroke = a.stroke && a.stroke !== 'none' ? a.stroke : undefined;
+  const sw = a['stroke-width'] !== undefined ? +a['stroke-width'] : undefined;
+  const so = a['stroke-opacity'] !== undefined ? +a['stroke-opacity'] : undefined;
+  const o = { fill, ...(stroke ? { stroke } : {}), ...(sw !== undefined ? { strokeWidth: sw } : {}), ...(so !== undefined ? { strokeOpacity: so } : {}) };
+  switch (item.tag) {
+    case 'path': t.path(a.d || '', o); break;
+    case 'rect': t.rect(+a.x || 0, +a.y || 0, +a.width || 0, +a.height || 0, o); break;
+    case 'circle': t.circle(+a.cx || 0, +a.cy || 0, +a.r || 0, o); break;
+    case 'ellipse': t.ellipse(+a.cx || 0, +a.cy || 0, +a.rx || 0, +a.ry || 0, o); break;
+    case 'polygon': {
+      const raw = String(a.points || '').trim().split(/[\s,]+/).map(Number).filter(n => Number.isFinite(n));
+      const pts = [];
+      for (let i = 0; i + 1 < raw.length; i += 2) pts.push([raw[i], raw[i + 1]]);
+      t.polygon(pts, o); break;
+    }
+    case 'line': t.line(+a.x1 || 0, +a.y1 || 0, +a.x2 || 0, +a.y2 || 0, { stroke: stroke || '#000', strokeWidth: sw || 1 }); break;
+    default: break;
+  }
+}
+
 export function paintOf(c, pt) {
   if (!pt) return 'none';
   if (pt.type === 'solid') return pt.color;
+  if (pt.type === 'pattern') {
+    return c.pattern(pt.w, pt.h, (t) => { for (const item of pt.items || []) drawTileItem(t, item); });
+  }
   const stops = pt.stops.map(s => [s.o, s.c, s.a ?? 1]);
-  return pt.type === 'linear' ? c.linearGradient(stops, { angle: pt.angle ?? 180 }) : c.radialGradient(stops, {});
+  if (pt.type === 'linear') return c.linearGradient(stops, { angle: pt.angle ?? 180 });
+  if (pt.type === 'radial') {
+    const o = {};
+    if (pt.cx !== undefined) o.cx = pt.cx;
+    if (pt.cy !== undefined) o.cy = pt.cy;
+    if (pt.r !== undefined) o.r = pt.r;
+    return c.radialGradient(stops, o);
+  }
+  return pt.color || 'none';
 }
 
 /** Draw one element onto page `p`. Returns its measured {w,h}. */

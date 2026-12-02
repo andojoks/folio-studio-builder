@@ -6,10 +6,13 @@
 // (no DOM, no localStorage) so it runs in Node for verification as well as
 // in the browser.
 //
-// Fidelity notes (also in the README): pattern fills and non-horizontal lines
-// are dropped (counted); paths and custom polygons are kept as shapes that
-// scale/move with their bbox; tables arrive as separate shapes/texts; text is
-// rebound to {{...}} where it matches the template data, otherwise static.
+// Fidelity notes (also in the README): non-horizontal lines are dropped
+// (counted); pattern fills are rebuilt as designer pattern paints when the
+// tile is simple shapes, otherwise dropped; paths and custom polygons are
+// kept as shapes that scale/move with their bbox (path `d` is stored
+// relative to the bbox origin); tables arrive as separate shapes/texts;
+// text is rebound to {{...}} where it matches the template data, otherwise
+// static.
 import { Folio, registry } from './engine.js';
 import { FILTERS, parseXML } from '@andojoks/folio-studio-js';
 import { newElement, solid } from './model.js';
@@ -238,9 +241,27 @@ function collectDefs(page) {
       const angle = ((Math.round(Math.atan2(x2 - x1, -(y2 - y1)) * 180 / Math.PI) % 360) + 360) % 360;
       defs.set(d.attrs.id, { kind: 'linear', angle, stops: stopsOf(d) });
     } else if (d.tag === 'radialGradient') {
-      defs.set(d.attrs.id, { kind: 'radial', stops: stopsOf(d) });
+      // Keep the geometry: the default r is 50%, but a template may set a
+      // wider vignette (the certificate uses r 75%). Dropping it made the
+      // Designer's vignette cover far more of the page in pale gold.
+      defs.set(d.attrs.id, { kind: 'radial', stops: stopsOf(d),
+        cx: d.attrs.cx !== undefined ? String(d.attrs.cx) : undefined,
+        cy: d.attrs.cy !== undefined ? String(d.attrs.cy) : undefined,
+        r: d.attrs.r !== undefined ? String(d.attrs.r) : undefined });
     } else if (d.tag === 'pattern') {
-      defs.set(d.attrs.id, { kind: 'pattern' });
+      // Capture the tile so a pattern fill can be rebuilt in the designer
+      // instead of dropped (the certificate's mesh background). Only simple
+      // shape children are kept; a tile with anything else still drops.
+      const items = [];
+      let ok = true;
+      for (const ch of d.children || []) {
+        if (typeof ch === 'string') continue;
+        if (!['path', 'rect', 'circle', 'ellipse', 'polygon', 'line'].includes(ch.tag)) { ok = false; break; }
+        items.push({ tag: ch.tag, attrs: { ...ch.attrs } });
+      }
+      defs.set(d.attrs.id, ok && items.length
+        ? { kind: 'pattern', w: num(d.attrs.width, 0), h: num(d.attrs.height, 0), items }
+        : { kind: 'pattern' });
     }
   }
   return defs;
@@ -259,9 +280,9 @@ function paintFor(fill, defs) {
   if (m) {
     const def = defs.get(m[1]);
     if (!def) return solid('#000000');
-    if (def.kind === 'pattern') return { drop: 'pattern-fill' };
+    if (def.kind === 'pattern') return def.items ? { type: 'pattern', w: def.w, h: def.h, items: def.items } : { drop: 'pattern-fill' };
     if (def.kind === 'linear') return { type: 'linear', angle: def.angle, stops: def.stops };
-    if (def.kind === 'radial') return { type: 'radial', stops: def.stops };
+    if (def.kind === 'radial') return { type: 'radial', stops: def.stops, cx: def.cx, cy: def.cy, r: def.r };
     return solid('#000000');
   }
   return solid(fill);
@@ -334,7 +355,15 @@ function convertPath(el, m, ctx) {
   const { m: mm, rotate } = decompose(m);
   const t = transformPath(a.d || '', mm);
   if (!t || t.bbox.w < 0.01 || t.bbox.h < 0.01) { drop(ctx, 'degenerate-shape'); return null; }
-  return newElement('path', { x: t.bbox.x, y: t.bbox.y, w: t.bbox.w, h: t.bbox.h, ow: t.bbox.w, oh: t.bbox.h, d: t.d,
+  // The designer's path element stores `d` in bbox-local coordinates: the
+  // group in drawElement translates by (x, y) and scales by (w/ow, h/oh).
+  // transformPath returns absolute coordinates, so shift the path so its
+  // bbox origin is (0,0); otherwise every path is double-translated and
+  // paths far from the origin land off the page (the certificate's corner
+  // arcs: only the top-left one stayed visible, shifted by its own origin).
+  const local = transformPath(t.d, { a: 1, b: 0, c: 0, d: 1, e: -t.bbox.x, f: -t.bbox.y });
+  const d = local ? local.d : t.d;
+  return newElement('path', { x: t.bbox.x, y: t.bbox.y, w: t.bbox.w, h: t.bbox.h, ow: t.bbox.w, oh: t.bbox.h, d,
     fill: fill || null, stroke: strokeFor(el, ctx.defs), opacity: opOf(el), rotate });
 }
 function convertImage(el, m, ctx) {

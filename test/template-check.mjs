@@ -129,4 +129,46 @@ for (const name of ['certificate', 'invoice']) {
   console.log(`\n${name}: SVG rebind leaves placeholders ({{...}} present)`);
 }
 
+// 6. Certificate Designer fidelity (the Designer must display like the
+// Library): the corner arcs, the mesh background and the vignette.
+// - Arcs: the converter stores path `d` relative to the bbox origin; the
+//   Designer's group translates by (x, y). An absolute `d` double-translates
+//   and pushes every corner but the top-left off the page.
+// - Mesh: the pattern fill must survive as a pattern paint (tile 14x14),
+//   not be dropped.
+// - Vignette: the radial gradient keeps its r (75%), not the 50% default,
+//   or the pale gold covers far more of the page.
+{
+  const { project } = convertTemplate('certificate', Folio.template('certificate').sample);
+  const { doc: rebuilt } = buildDoc(project, project.data);
+  const svg = svgBytes(rebuilt, 0, { live: true });
+  const W = project.width, H = project.height;
+  // Arcs: 12 (3 per corner), all rendered on-page at the corners.
+  const arcs = [...svg.matchAll(/<g transform="translate\(([0-9.]+) ([0-9.]+)\)[^>]*>\s*<path[^>]*d="M([0-9.]+) ([0-9.]+) A([0-9.]+) ([0-9.]+)/g)];
+  assert.equal(arcs.length, 12, `certificate: designer rebuild should render 12 corner arcs, got ${arcs.length}`);
+  for (const m of arcs) {
+    const x = +m[1] + +m[3], y = +m[2] + +m[4];
+    assert(x >= 0 && x <= W && y >= 0 && y <= H, `certificate: corner arc rendered at (${x}, ${y}) is off the ${W}x${H} page`);
+  }
+  const corners = arcs.map(m => [+m[1] + +m[3], +m[2] + +m[4]]);
+  assert(corners.some(([x, y]) => x < 200 && y < 200), 'certificate: no arc at the top-left corner');
+  assert(corners.some(([x, y]) => x > W - 200 && y < 200), 'certificate: no arc at the top-right corner');
+  assert(corners.some(([x, y]) => x < 200 && y > H - 200), 'certificate: no arc at the bottom-left corner');
+  assert(corners.some(([x, y]) => x > W - 200 && y > H - 200), 'certificate: no arc at the bottom-right corner');
+  // Mesh: first element is the pattern-filled rect, and the rebuilt SVG has a pattern def.
+  const mesh = project.pages[0].elements[0];
+  assert.equal(mesh.fill?.type, 'pattern', `certificate: mesh rect should keep a pattern fill, got ${mesh.fill?.type || 'none'}`);
+  assert.equal(mesh.fill.w, 14, 'certificate: mesh tile should be 14 wide');
+  assert.equal(mesh.fill.h, 14, 'certificate: mesh tile should be 14 high');
+  assert(svg.includes('<pattern'), 'certificate: designer rebuild should contain a <pattern> definition');
+  assert(svg.includes('M0 7 L7 0 L14 7 L7 14 Z'), 'certificate: mesh diamond tile path should survive in the rebuild');
+  // Vignette: radial gradient keeps r 75%.
+  const vig = project.pages[0].elements.find(e => e.fill?.type === 'radial');
+  assert(vig, 'certificate: a radial-gradient (vignette) element should exist');
+  assert.equal(vig.fill.r, '75%', `certificate: vignette radial gradient should keep r 75%, got ${vig.fill.r}`);
+  const rg = svg.match(/<radialGradient[^>]*r="([^"]+)"/);
+  assert(rg && rg[1] === '75%', `certificate: rebuilt vignette radial gradient should have r="75%", got ${rg ? rg[1] : 'none'}`);
+  console.log('\ncertificate: 12 corner arcs on-page at all four corners, mesh pattern present, vignette r 75%');
+}
+
 console.log('\ntemplate-check: all assertions passed');
