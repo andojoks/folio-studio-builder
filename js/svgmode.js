@@ -4,7 +4,8 @@
 // the getters below and the 'change' event.
 import { Folio, registry } from './engine.js';
 import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
-import { debounce } from './util.js';
+import { debounce, clone, templateKey } from './util.js';
+import { rebindSvg } from './template-import.js';
 
 const BLANK = `<svg xmlns="http://www.w3.org/2000/svg" width="595" height="420" viewBox="0 0 595 420" font-family="Poppins">
   <defs>
@@ -38,14 +39,20 @@ export class SvgMode {
   constructor(ctx) {
     this.stage = ctx.stage;
     this.events = ctx.events;
-    this.src = null; this.data = null; this.name = 'svg-design'; this.doc = null;
+    this.src = null; this.data = null; this.name = 'svg-design'; this.doc = null; this.templateKey = null;
     this.rerun = debounce(() => this.run(), 250);
   }
 
   get emit() { return this.events.emit.bind(this.events); }
 
-  activate() {
-    if (this.src === null) { this.src = BLANK; this.data = JSON.stringify(BLANK_DATA, null, 2); }
+  activate(payload) {
+    if (payload?.template) {
+      const key = templateKey(payload.template, payload.theme);
+      if (payload.force || key !== this.templateKey) this.loadTemplate(payload.template, payload.data, payload.theme);
+      else if (payload.data !== undefined) this.setData(payload.data); // same template: sync data only, keep the user's SVG edits
+    } else if (this.src === null) {
+      this.src = BLANK; this.data = JSON.stringify(BLANK_DATA, null, 2);
+    }
     this.run();
     this.stage.fit();
   }
@@ -57,6 +64,14 @@ export class SvgMode {
   setSource(src) { this.src = src; this.rerun(); }
   setData(data) { this.data = typeof data === 'string' ? data : JSON.stringify(data, null, 2); this.rerun(); }
   loadBlank() { this.load(BLANK, BLANK_DATA, 'svg-design'); }
+  /** Load a library template as live-text SVG (page 0 only — SVG mode is single-page). */
+  loadTemplate(name, data, theme) {
+    const fullData = { ...Folio.template(name).sample, ...clone(data || {}) };
+    const doc = Folio.fromTemplate(name, fullData, { fontRegistry: registry, ...(theme ? { theme } : {}) });
+    const svg = rebindSvg(svgBytes(doc, 0, { live: true }).replace(/^<\?xml[^>]*\?>\s*/, ''), fullData);
+    this.load(svg, fullData, name);
+    this.templateKey = templateKey(name, theme);
+  }
   async loadMenu() {
     const t = await (await fetch(new URL('../assets/menu.svg', import.meta.url))).text();
     this.load(t, MENU_DATA, 'menu');
@@ -67,6 +82,7 @@ export class SvgMode {
     this.load(content, data, name);
   }
   load(src, data, name) {
+    this.templateKey = null; // a directly loaded SVG is not "the template" any more
     this.src = src;
     this.data = JSON.stringify(data, null, 2);
     this.name = name;

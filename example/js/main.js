@@ -25,7 +25,7 @@ const studio = await createStudio('#viewportHost', {
 // ---- mode nav ----
 const nav = $('#modes');
 for (const [id, m] of Object.entries(studio.modes)) {
-  nav.append(h('button', { 'data-mode': id, onclick: () => studio.go(id) }, m.label));
+  nav.append(h('button', { 'data-mode': id, onclick: () => studio.go(id, id === 'library' ? undefined : studio.library.getTemplateContext()) }, m.label));
 }
 
 // ---- stage bar ----

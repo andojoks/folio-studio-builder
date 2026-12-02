@@ -12,8 +12,9 @@ import { registry, addCustomFont, fontFamilies, fontWeights } from './engine.js'
 import { buildDoc, newElement, newPage, newProject, PAGE_PRESETS, solid, polyPoints } from './model.js';
 import { toTemplateModule, toSvgTemplates } from './codegen.js';
 import { STARTERS } from './starters.js';
+import { projectFromTemplate } from './template-import.js';
 import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
-import { debounce, clone, uid } from './util.js';
+import { debounce, clone, uid, templateKey } from './util.js';
 import { toBase64, fromBase64 } from '@andojoks/folio-studio-js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -42,7 +43,7 @@ export class Designer {
     this.P = null; this.pageIdx = 0; this.sel = []; this.doc = null; this.measured = {};
     this.snapOn = true; this.clip = null;
     this.hist = { stack: [], idx: -1 }; this.session = null; this.guides = []; this.marquee = null;
-    this.raf = 0; this.editing = null; this.activated = false;
+    this.raf = 0; this.editing = null; this.activated = false; this.templateKey = null;
     this.autosaveFn = debounce(() => {
       if (!this.options.autosave || !this.P) return;
       try { localStorage.setItem(this.options.storageKey || 'folio-studio-project', JSON.stringify({ ...JSON.parse(this.snapshot()), fonts: this.P.fonts })); } catch { /* quota */ }
@@ -82,7 +83,11 @@ export class Designer {
 
   // ---- lifecycle -------------------------------------------------------------------
   activate(payload) {
-    if (!this.P) {
+    if (payload?.template) {
+      const key = templateKey(payload.template, payload.theme);
+      if (payload.force || key !== this.templateKey) this.loadTemplate(payload.template, payload.data, payload.theme);
+      else if (payload.data !== undefined) this.setData(clone(payload.data)); // same template: sync data only, keep the user's edits
+    } else if (!this.P) {
       let saved = null;
       if (this.options.autosave) {
         try { saved = JSON.parse(localStorage.getItem(this.options.storageKey || 'folio-studio-project') || 'null'); } catch { /* ignore */ }
@@ -116,6 +121,7 @@ export class Designer {
 
   // ---- project -----------------------------------------------------------------------
   loadProject(p) {
+    this.templateKey = null; // a directly loaded project is not "the template" any more
     this.P = { fonts: [], data: {}, ...p };
     this.ensureFonts(this.P);
     this.pageIdx = 0; this.sel = [];
@@ -125,6 +131,11 @@ export class Designer {
   newProject() { this.loadProject(newProject()); }
   loadStarter(name) {
     if (STARTERS[name]) { this.loadProject(STARTERS[name]()); this.stage.fit(); }
+  }
+  /** Load a library template as an editable project (converted, not approximated). */
+  loadTemplate(name, data, theme) {
+    this.loadProject(projectFromTemplate(name, data, theme));
+    this.templateKey = templateKey(name, theme);
   }
   getProject() { return this.P; }
   toJSON() { return JSON.stringify({ ...JSON.parse(this.snapshot()), fonts: this.P.fonts }); }

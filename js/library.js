@@ -56,6 +56,17 @@ export class Library {
   setThemeOverride(key, value) { this.themeOv[key] = value; this.refresh(); }
   resetTheme() { this.themeOv = {}; this.refreshNow(); }
 
+  /** The current template as a payload other modes understand:
+   *  { template, data, theme } with the theme merged (preset + overrides). */
+  getTemplateContext() {
+    if (!this.data) this.load(this.name);
+    const t = Folio.template(this.name);
+    const theme = this.themeName && t.themes
+      ? { ...t.themes[this.themeName], ...this.themeOv }
+      : undefined;
+    return { template: this.name, data: clone(this.data), theme };
+  }
+
   build(name = this.name, data = this.data, themeName = this.themeName, ov = this.themeOv) {
     const t = Folio.template(name);
     const opts = { fontRegistry: registry };

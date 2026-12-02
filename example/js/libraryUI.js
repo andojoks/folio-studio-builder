@@ -1,6 +1,6 @@
 // Library UI for the example: template gallery + data/theme/export tabs.
 // Driven entirely by the headless Library controller (studio.library).
-import { h, clear, section, tabs, btn, row, dataForm, debounce, clone, colorInput, toast, selectInput } from './ui.js';
+import { h, clear, section, tabs, btn, row, dataForm, debounce, colorInput, toast, selectInput } from './ui.js';
 import { exportPanel } from './exportUI.js';
 
 export function mountLibraryUI(studio, els) {
@@ -52,7 +52,9 @@ export function mountLibraryUI(studio, els) {
         h('div', { class: 'btns' }, btn('Reset colours', () => { lib.resetTheme(); drawBody(); }, 'sm'))));
     } else {
       body.append(exportPanel({ exporter: lib, extras: [
-        btn('Edit this template’s code →', () => studio.go('code', { template: lib.getName(), data: clone(lib.getData()), theme: lib.getThemeName() ? { ...lib.getTemplate(lib.getName()).themes[lib.getThemeName()], ...lib.getThemeOverrides() } : undefined })),
+        btn('Edit this template’s code →', () => studio.go('code', lib.getTemplateContext())),
+        btn('Open in Designer →', () => studio.go('designer', { ...lib.getTemplateContext(), force: true })),
+        btn('Open as SVG →', () => studio.go('svg', { ...lib.getTemplateContext(), force: true })),
         btn('Copy data as JSON', async () => { await navigator.clipboard.writeText(JSON.stringify(lib.getData(), null, 2)); toast('Data copied'); })] }),
       h('div', { class: 'p-body' }, h('p', { class: 'hint' }, 'Tip: the same data object works in Node: ', h('code', null, `Folio.fromTemplate('${lib.getName()}', data)`), '.')));
     }

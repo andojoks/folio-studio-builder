@@ -117,6 +117,18 @@ Core methods take and return **data** — strings, plain JSON, data URLs, `Uint8
 
 [`example/`](./example/README.md) recreates the full v1 studio UI — topbar, mode nav, Add palette, Layers (drag-reorder, hide/lock), Pages, Project (starters/open/save/save-in-browser), inspector tabs (Design/Data/Export), code/SVG editors, library gallery with data/theme tabs, stage bar, status bar, toast — using **only** the public entry (`createStudio`). It imports no core internals; `npm test` greps for that. Serve it with `npm start` (`http://localhost:5173/example/`) — the repo root redirects there — or try it live at [andojoks.github.io/folio-studio-builder](https://andojoks.github.io/folio-studio-builder/).
 
+## Templates across modes
+
+The Library selection is the current template. Switching tabs carries it into the other modes — or use the Export tab's **Open in Designer** / **Open as SVG** buttons (next to **Edit this template's code**):
+
+- **Designer** — the template is converted into an editable project (`designer.loadTemplate(name, data, theme)`, via `projectFromTemplate` in `js/template-import.js`): the rendered document's element tree becomes designer elements, one page per document page, and text that matches a data value is rebound to `{{path}}` (or `{{path | upper|lower|title}}`), so editing data in the Data tab updates it.
+- **SVG** — the template is rendered as live-text SVG with the same rebinding (`svg.loadTemplate(name, data, theme)`). SVG mode is single-page by design, so a multi-page template (e.g. transcript) shows page 0 only.
+- **Code** — already received the template (`code.loadTemplate(name)`).
+
+Switching away and back does not lose your work: Designer reloads the template only when the template or theme changes — a data change just syncs the data and keeps your element edits (rebound `{{...}}` texts update); SVG likewise keeps your source edits while the template is unchanged. The Export tab's **Open in Designer** / **Open as SVG** buttons always re-convert from scratch. Loading a starter, a blank, a menu or a file explicitly replaces the current document in that mode.
+
+Fidelity limits, stated honestly: pattern fills (texture tiles) and non-horizontal lines are dropped in conversion; paths and custom polygons are kept as shapes that scale and move with their bounding box (their point/path data is read-only in the inspector); tables arrive as separate shapes and texts, not as table elements; text that does not match any data value stays static. The conversion is verified by `test/template-check.mjs` (see `npm test`).
+
 ## Operation checklist
 
 Every operation the v1 studio offered, and the public-API call the example uses for it:
@@ -129,6 +141,8 @@ Every operation the v1 studio offered, and the public-API call the example uses 
 | Change theme / tweak a theme colour | `library.setTheme(name)` / `library.setThemeOverride(key, value)` |
 | Reset library data / colours | `library.resetData()` / `library.resetTheme()` |
 | Edit a template's code | `studio.go('code', { template, data, theme })` → `code.loadTemplate(name)` |
+| Open a template in Designer | `studio.go('designer', library.getTemplateContext())` → `designer.loadTemplate(name, data, theme)` |
+| Open a template as SVG | `studio.go('svg', library.getTemplateContext())` → `svg.loadTemplate(name, data, theme)` |
 | Copy library data as JSON | `JSON.stringify(library.getData())` |
 | Add an element (text/box/ellipse/line/star/image/table) | `designer.addElement(type, over?)` / `designer.addImageFile(file)` |
 | Select / multi-select | `designer.select(ids)` (click on stage) |

@@ -7,6 +7,7 @@ export const PAGE_PRESETS = { A4: [793.7, 1122.5], 'A4 landscape': [1122.5, 793.
   'ID card': [324, 204], 'Business card': [336, 192], 'Square 1080': [1080, 1080], 'Slide 16:9': [1280, 720] };
 
 export const solid = (color) => ({ type: 'solid', color });
+const fmt = (n) => { const s = (+n).toFixed(3); return s.indexOf('.') < 0 ? s : s.replace(/0+$/, '').replace(/\.$/, ''); };
 export function getPath(data, path) {
   let cur = data;
   for (const m of String(path).matchAll(/([^.[\]]+)|\[(\d+)\]/g)) { if (cur == null) return undefined; cur = cur[m[1] ?? m[2]]; }
@@ -26,13 +27,14 @@ const DEFAULTS = {
   ellipse: () => ({ w: 160, h: 160, fill: solid('#f59e0b'), stroke: null }),
   line: () => ({ w: 240, h: 0, fill: null, stroke: { color: '#111827', width: 3, dash: '' } }),
   polygon: () => ({ w: 160, h: 160, fill: solid('#10b981'), stroke: null, sides: 5, inner: 1 }),
+  path: () => ({ w: 120, h: 120, d: '', ow: 120, oh: 120, fill: solid('#111827'), stroke: null }),
   text: () => ({ w: 320, h: 40, autoH: true, fill: solid('#111827'),
     text: { content: 'Your text here', font: 'Poppins', size: 26, weight: 400, italic: false, align: 'left', lineHeight: 1.3, letterSpacing: 0, transform: 'none', underline: false, valign: 'top' } }),
   image: () => ({ w: 240, h: 180, src: null, fit: 'contain', clip: 0 }),
   table: () => ({ w: 480, h: 120, columns: [{ key: 'a', title: 'Item', width: '2*', align: 'left' }, { key: 'b', title: 'Qty', width: '60', align: 'center' }, { key: 'c', title: 'Price', width: '80', align: 'right' }],
     rows: [{ a: 'First item', b: '2', c: '$10.00' }, { a: 'Second item', b: '1', c: '$24.50' }], rowsKey: '', font: 'Poppins', fontSize: 11, color: '#111827', headerFill: '#1e293b', headerColor: '#ffffff', zebra: '#f3f4f6', border: '#e5e7eb', padding: 7 })
 };
-const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', polygon: 'Polygon', text: 'Text', image: 'Image', table: 'Table' };
+const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', polygon: 'Polygon', path: 'Path', text: 'Text', image: 'Image', table: 'Table' };
 export function newElement(type, over = {}) {
   return { id: uid(), type, name: NAMES[type], x: 80, y: 80, rotate: 0, opacity: 1, locked: false, hidden: false, ...DEFAULTS[type](), ...over };
 }
@@ -66,7 +68,23 @@ export function drawElement(p, e, data, raw = false) {
     case 'rect': g.rect(e.x, e.y, e.w, e.h, { fill: fill(), radius: e.radius || undefined, ...st }); break;
     case 'ellipse': g.ellipse(e.x + e.w / 2, e.y + e.h / 2, e.w / 2, e.h / 2, { fill: fill(), ...st }); break;
     case 'line': g.line(e.x, e.y, e.x + e.w, e.y, { stroke: e.stroke?.color || '#000', strokeWidth: e.stroke?.width || 1, dash: dashArr(e.stroke?.dash).length ? dashArr(e.stroke.dash) : undefined, strokeLinecap: 'round' }); h = 0; break;
-    case 'polygon': g.polygon(polyPoints(e.x, e.y, e.w, e.h, Math.max(3, e.sides | 0), e.inner ?? 1), { fill: fill(), strokeLinejoin: 'round', ...st }); break;
+    case 'polygon': {
+      // Custom shape from a template: explicit points, relative to the bbox
+      // origin, drawn inside a group that maps the stored bbox onto x/y/w/h.
+      // Without points, the classic sides/inner polygon (star) is drawn.
+      if (e.points) {
+        const ig = g.group({ transform: `translate(${fmt(e.x)} ${fmt(e.y)}) scale(${fmt(e.w / (e.ow || e.w))} ${fmt(e.h / (e.oh || e.h))})` });
+        ig.polygon(e.points, { fill: fill(), strokeLinejoin: 'round', ...st });
+      } else g.polygon(polyPoints(e.x, e.y, e.w, e.h, Math.max(3, e.sides | 0), e.inner ?? 1), { fill: fill(), strokeLinejoin: 'round', ...st });
+      break;
+    }
+    case 'path': {
+      // Freeform path: `d` stays in original coordinates; the group maps the
+      // stored bbox (ow/oh) onto x/y/w/h, so the path scales with its box.
+      const ig = g.group({ transform: `translate(${fmt(e.x)} ${fmt(e.y)}) scale(${fmt(e.w / (e.ow || e.w))} ${fmt(e.h / (e.oh || e.h))})` });
+      ig.path(e.d || '', { fill: fill(), ...st });
+      break;
+    }
     case 'text': {
       const t = e.text, content = raw ? t.content : bindText(t.content, data);
       const r = g.textBlock(content, { x: e.x, y: e.y, width: Math.max(8, e.w), height: e.autoH ? undefined : e.h, valign: e.autoH ? undefined : t.valign, align: t.align,

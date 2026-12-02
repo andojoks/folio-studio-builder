@@ -173,7 +173,13 @@ export function mountDesignerUI(studio, els) {
     } else {
       if (e.type !== 'line') root.append(section('Fill', paintEditor('Fill', () => e.fill, (v) => { e.fill = v; })));
       if (e.type === 'rect') root.append(section('Corners', row('Radius', nf(() => e.radius || 0, (v) => { e.radius = Math.max(0, v); }, { min: 0 }))));
-      if (e.type === 'polygon') root.append(section('Shape', row('Sides', nf(() => e.sides, (v) => { e.sides = Math.max(3, Math.min(60, Math.round(v))); }, { min: 3, max: 60 })), row('Star depth', rf(() => e.inner ?? 1, (v) => { e.inner = v; }, { min: 0.2, max: 1, step: 0.01 })), h('p', { class: 'hint' }, '1 = regular polygon; lower = star.')));
+      if (e.type === 'polygon') {
+        if (e.points) root.append(section('Shape', h('p', { class: 'hint' }, 'Custom shape from template — points are fixed; move and resize it with its bounding box.')));
+        else root.append(section('Shape', row('Sides', nf(() => e.sides, (v) => { e.sides = Math.max(3, Math.min(60, Math.round(v))); }, { min: 3, max: 60 })), row('Star depth', rf(() => e.inner ?? 1, (v) => { e.inner = v; }, { min: 0.2, max: 1, step: 0.01 })), h('p', { class: 'hint' }, '1 = regular polygon; lower = star.')));
+      }
+      if (e.type === 'path') root.append(section('Shape',
+        h('textarea', { rows: 3, readonly: true, value: e.d || '', style: { width: '100%' } }),
+        h('p', { class: 'hint' }, 'Custom shape from template — the path data is read-only; move and resize it with its bounding box.')));
       root.append(section(e.type === 'line' ? 'Line' : 'Stroke', strokeEditor(e)));
     }
     root.append(section('Arrange', h('div', { class: 'btns' },
@@ -268,7 +274,7 @@ export function mountDesignerUI(studio, els) {
     const els = d.elements, sel = d.selection;
     [...els].reverse().forEach((e) => {
       const row2 = h('div', { class: 'layer' + (sel.includes(e.id) ? ' on' : ''), draggable: 'true' },
-        h('span', { class: 'ty' }, { text: 'T', rect: '▭', ellipse: '◯', line: '╱', polygon: '★', image: '▣', table: '▦' }[e.type]),
+        h('span', { class: 'ty' }, { text: 'T', rect: '▭', ellipse: '◯', line: '╱', polygon: '★', path: '∿', image: '▣', table: '▦' }[e.type]),
         h('span', { class: 'nm', title: e.name }, e.name),
         h('button', { class: e.hidden ? '' : 'on', title: 'Show / hide', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.hidden = !el.hidden; }); d.commit(); d.touch(); } }, e.hidden ? '○' : '●'),
         h('button', { class: e.locked ? 'on' : '', title: 'Lock', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.locked = !el.locked; }); d.commit(); } }, e.locked ? '🔒' : '🔓'));

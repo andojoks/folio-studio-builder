@@ -41,7 +41,20 @@ export function toTemplateModule(P, data, measured = {}) {
         case 'rect': L.push(`    ${c}.rect(${n2(e.x)}, ${n2(e.y)}, ${n2(e.w)}, ${n2(e.h)}, { fill: ${paint(e.fill, c)}${e.radius ? `, radius: ${n2(e.radius)}` : ''}${st} });`); break;
         case 'ellipse': L.push(`    ${c}.ellipse(${n2(e.x + e.w / 2)}, ${n2(e.y + e.h / 2)}, ${n2(e.w / 2)}, ${n2(e.h / 2)}, { fill: ${paint(e.fill, c)}${st} });`); break;
         case 'line': L.push(`    ${c}.line(${n2(e.x)}, ${n2(e.y)}, ${n2(e.x + e.w)}, ${n2(e.y)}, { stroke: ${q(e.stroke?.color || '#000')}, strokeWidth: ${n2(e.stroke?.width || 1)}${dashArr(e.stroke?.dash).length ? `, dash: ${q(dashArr(e.stroke.dash))}` : ''}, strokeLinecap: 'round' });`); break;
-        case 'polygon': L.push(`    ${c}.polygon(${JSON.stringify(polyPoints(e.x, e.y, e.w, e.h, Math.max(3, e.sides | 0), e.inner ?? 1))}, { fill: ${paint(e.fill, c)}${st} });`); break;
+        case 'polygon': {
+          if (e.points) {
+            const g2 = `g${pi}_${++gc}`;
+            L.push(`    const ${g2} = ${c}.group({ transform: ${q(`translate(${n2(e.x)} ${n2(e.y)}) scale(${n2(e.w / (e.ow || e.w))} ${n2(e.h / (e.oh || e.h))})`)} });`);
+            L.push(`    ${g2}.polygon(${JSON.stringify(e.points)}, { fill: ${paint(e.fill, g2)}${st} });`);
+          } else L.push(`    ${c}.polygon(${JSON.stringify(polyPoints(e.x, e.y, e.w, e.h, Math.max(3, e.sides | 0), e.inner ?? 1))}, { fill: ${paint(e.fill, c)}${st} });`);
+          break;
+        }
+        case 'path': {
+          const g2 = `g${pi}_${++gc}`;
+          L.push(`    const ${g2} = ${c}.group({ transform: ${q(`translate(${n2(e.x)} ${n2(e.y)}) scale(${n2(e.w / (e.ow || e.w))} ${n2(e.h / (e.oh || e.h))})`)} });`);
+          L.push(`    ${g2}.path(${q(e.d || '')}, { fill: ${paint(e.fill, g2)}${st} });`);
+          break;
+        }
         case 'text': {
           const t = e.text;
           L.push(`    ${c}.textBlock(${tpl(t.content)}, { x: ${n2(e.x)}, y: ${n2(e.y)}, width: ${n2(e.w)}, ${e.autoH ? '' : `height: ${n2(e.h)}, valign: ${q(t.valign)}, `}align: ${q(t.align)}, font: ${q(t.font)}, size: ${n2(t.size)}, weight: ${t.weight}, ` +
