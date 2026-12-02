@@ -46,7 +46,7 @@ export class CodeMode {
   constructor(ctx) {
     this.stage = ctx.stage;
     this.events = ctx.events;
-    this.source = null; this.label = 'skeleton'; this.data = '{}'; this.options = '{}';
+    this.source = null; this.templateLabel = 'skeleton'; this.data = '{}'; this.options = '{}';
     this.doc = null; this.def = null;
     this.rerun = debounce(() => this.run(), 500);
   }
@@ -62,8 +62,8 @@ export class CodeMode {
   deactivate() {}
 
   getSource() { return this.source; }
-  getLabel() { return this.label; }
-  getName() { return this.label; }
+  getLabel() { return this.templateLabel; }
+  getName() { return this.templateLabel; }
   getData() { return this.data; }
   getOptions() { return this.options; }
   getTemplates() { return Folio.templates.map(t => t.name); }
@@ -76,12 +76,12 @@ export class CodeMode {
     if (p.template) {
       const r = await fetch(`${TEMPLATE_BASE}${p.template}.js`);
       this.source = await r.text();
-      this.label = p.template;
+      this.templateLabel = p.template;
       const def = await importDef(this.source);
       this.data = JSON.stringify(p.data || def.sample || {}, null, 2);
       this.options = JSON.stringify(p.theme ? { theme: p.theme } : {}, null, 2);
     } else {
-      this.source = p.source; this.label = p.label || 'custom';
+      this.source = p.source; this.templateLabel = p.label || 'custom';
       this.data = JSON.stringify(p.data || {}, null, 2); this.options = '{}';
     }
     await this.run();
@@ -102,7 +102,7 @@ export class CodeMode {
       this.doc = doc;
       this.stage.show(doc);
       this.emit('status', { text: `${def.title || 'template'} · ${doc.pages.length} page(s) · ran OK` });
-      this.emit('change', { label: this.label });
+      this.emit('change', { label: this.templateLabel });
     } catch (e) {
       this.stage.error(e);
       this.emit('status', { text: 'Error — see banner' });
@@ -112,7 +112,7 @@ export class CodeMode {
   getDoc() { return this.doc; }
   getPage() { return this.stage.page; }
   getTemplateSource() { return this.source; }
-  get slug() { return slugify(this.def?.title || this.label); }
+  get slug() { return slugify(this.def?.title || this.templateLabel); }
   toPDF() { return pdfBytes(this.getDoc()); }
   toSVG(page = this.stage.page, { live = false } = {}) { return svgBytes(this.getDoc(), page, { live }); }
   toSVGs({ live = false } = {}) { return svgsBytes(this.getDoc(), { live }); }
