@@ -1,6 +1,6 @@
 // Code UI for the example: template module editor + data/export tabs.
 // Driven entirely by the headless CodeMode controller (studio.code).
-import { h, clear, tabs, btn, debounce, toast, download, section, selectInput } from './ui.js';
+import { h, clear, tabs, btn, debounce, toast, download, section, selectInput, jsonDataForm } from './ui.js';
 import { exportPanel } from './exportUI.js';
 
 export function mountCodeUI(studio, els) {
@@ -10,11 +10,9 @@ export function mountCodeUI(studio, els) {
   const on = (ev, cb) => { studio.on(ev, cb); subs.push([ev, cb]); };
 
   const editor = h('textarea', { class: 'code', spellcheck: false, value: code.getSource() || '' });
-  const dataTa = h('textarea', { class: 'json-area', spellcheck: false, value: code.getData() || '{}' });
   const optTa = h('textarea', { class: 'json-area', spellcheck: false, value: code.getOptions() || '{}', style: { minHeight: '110px' } });
   const msg = h('div', { class: 'hint' });
   editor.oninput = () => code.setSource(editor.value);
-  dataTa.oninput = () => code.setData(dataTa.value);
   optTa.oninput = () => code.setOptions(optTa.value);
   editor.onkeydown = (e) => {
     if (e.key === 'Tab') { e.preventDefault(); editor.setRangeText('  ', editor.selectionStart, editor.selectionEnd, 'end'); editor.oninput(); }
@@ -30,16 +28,25 @@ export function mountCodeUI(studio, els) {
   let t = 'data';
   const draw = () => {
     clear(body);
-    if (t === 'data') body.append(section('Data (merged over `sample`)', dataTa, msg, h('p', { class: 'hint' }, 'Options JSON is passed as the 3rd argument to render, e.g. ', h('code', null, '{ "theme": "emerald" }'), '.'), h('div', { class: 'sub' }, 'Options'), optTa));
+    if (t === 'data') body.append(section('Data (merged over `sample`)',
+      // Data as labelled inputs, not raw JSON.
+      jsonDataForm(code.getData(), (obj) => code.setData(obj)),
+      msg,
+      h('p', { class: 'hint' }, 'Options JSON is passed as the 3rd argument to render, e.g. ', h('code', null, '{ "theme": "emerald" }'), '.'), h('div', { class: 'sub' }, 'Options'), optTa));
     else body.append(exportPanel({ exporter: code, extras: [btn('Download template .js', () => download(`${code.getLabel()}.js`, code.getTemplateSource(), 'text/javascript'))] }));
   };
-  right.append(tabs([['data', 'Data'], ['export', 'Export']], 'data', (id) => { t = id; draw(); }), body);
+  right.append(tabs([['data', 'Data', 'database'], ['export', 'Export', 'download']], 'data', (id) => { t = id; draw(); }), body);
   draw();
 
+  let lastData = code.getData();
   on('change', () => {
     if (document.activeElement !== editor) editor.value = code.getSource() || '';
-    if (document.activeElement !== dataTa) dataTa.value = code.getData() || '{}';
     if (document.activeElement !== optTa) optTa.value = code.getOptions() || '{}';
+    // Rebuild the data form only when the data changed from elsewhere
+    // (loading a template) — never while the user is typing in it.
+    const cur = code.getData();
+    if (t === 'data' && cur !== lastData && !body.contains(document.activeElement)) draw();
+    lastData = cur;
   });
 
   return () => { for (const [ev, cb] of subs) studio.off(ev, cb); };

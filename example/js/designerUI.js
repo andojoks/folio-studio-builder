@@ -3,7 +3,7 @@
 // headless Designer controller (studio.designer) and its events. Nothing here
 // touches the engine or the core internals — every operation goes through the
 // controller's public API.
-import { h, clear, section, tabs, btn, row, selectInput, toast, download, pickFile, clone, toHex6 } from './ui.js';
+import { h, clear, section, tabs, btn, iconBtn, ic, row, selectInput, toast, download, pickFile, clone, toHex6, dataForm } from './ui.js';
 import { exportPanel } from './exportUI.js';
 
 const round = (n, d = 2) => +(+n).toFixed(d);
@@ -220,12 +220,11 @@ export function mountDesignerUI(studio, els) {
       h('div', { class: 'btns' }, btn('Duplicate', () => d.duplicate(), 'sm'), btn('Delete', () => d.deleteElements(), 'sm danger'), btn('To front', () => d.order('front'), 'sm'), btn('To back', () => d.order('back'), 'sm'))));
   }
   function dataTab() {
-    const ta = h('textarea', { class: 'json-area', value: JSON.stringify(d.getData(), null, 2), spellcheck: false });
-    const msg = h('div', { class: 'hint' }, 'Valid JSON');
-    ta.oninput = () => { try { d.project.data = JSON.parse(ta.value); msg.textContent = 'Valid JSON'; msg.style.color = ''; d.touch(); } catch (e) { msg.textContent = e.message; msg.style.color = '#dc2626'; } };
-    ta.onchange = () => d.commit();
+    // The template data as real labelled inputs (not raw JSON) — the same
+    // dataForm the Library uses. Edits re-render live; nothing is uploaded.
     return h('div', null, section('Sample data',
-      h('p', { class: 'hint' }, 'Placeholders like ', h('code', null, '{{name}}'), ' in text, ', h('code', null, '{{photo}}'), ' in images and “rows from data” in tables read from this JSON. It is also saved as the template’s sample data.'), ta, msg));
+      h('p', { class: 'hint' }, 'Placeholders like ', h('code', null, '{{name}}'), ' in text, ', h('code', null, '{{photo}}'), ' in images and “rows from data” in tables read from these fields. They are saved as the template’s sample data.'),
+      dataForm(d.getData(), () => d.touch())));
   }
   function exportTab() {
     const extras = [
@@ -252,13 +251,9 @@ export function mountDesignerUI(studio, els) {
   }
 
   // ---- left panel ----
-  const ICON = {
-    rect: '<rect x="4" y="6" width="16" height="12" rx="2"/>', ellipse: '<circle cx="12" cy="12" r="8"/>', line: '<path d="M4 18 20 6"/>',
-    polygon: '<path d="m12 3 2.7 6 6.3.6-4.8 4.3 1.5 6.3L12 17l-5.7 3.2 1.5-6.3L3 9.6 9.3 9z"/>', text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
-    image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="1.8"/><path d="m21 16-5-5-8 8"/>', table: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 10h18M3 15h18M9 5v14"/>'
-  };
   function palette() {
     const items = [['text', 'Text'], ['rect', 'Box'], ['ellipse', 'Ellipse'], ['line', 'Line'], ['polygon', 'Star'], ['image', 'Image'], ['table', 'Table']];
+    const ICON = { text: 'text', rect: 'square', ellipse: 'circle', line: 'line', polygon: 'star', image: 'image', table: 'table' };
     return h('div', { class: 'palette' }, items.map(([t, l]) => h('button', {
       title: `Add ${l}`,
       onclick: async () => {
@@ -266,18 +261,19 @@ export function mountDesignerUI(studio, els) {
         else if (t === 'polygon') d.addElement('polygon', { inner: 0.5, name: 'Star' });
         else d.addElement(t);
       }
-    }, h('span', { html: `<svg viewBox="0 0 24 24">${ICON[t]}</svg>` }), l)));
+    }, ic(ICON[t]), l)));
   }
+  const LAYER_ICON = { text: 'text', rect: 'square', ellipse: 'circle', line: 'line', polygon: 'star', path: 'svg', image: 'image', table: 'table' };
   function drawLayers() {
     const box = dom.layers; if (!box || !d.project) return;
     clear(box);
     const els = d.elements, sel = d.selection;
     [...els].reverse().forEach((e) => {
       const row2 = h('div', { class: 'layer' + (sel.includes(e.id) ? ' on' : ''), draggable: 'true' },
-        h('span', { class: 'ty' }, { text: 'T', rect: '▭', ellipse: '◯', line: '╱', polygon: '★', path: '∿', image: '▣', table: '▦' }[e.type]),
+        h('span', { class: 'ty' }, ic(LAYER_ICON[e.type] || 'square')),
         h('span', { class: 'nm', title: e.name }, e.name),
-        h('button', { class: e.hidden ? '' : 'on', title: 'Show / hide', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.hidden = !el.hidden; }); d.commit(); d.touch(); } }, e.hidden ? '○' : '●'),
-        h('button', { class: e.locked ? 'on' : '', title: 'Lock', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.locked = !el.locked; }); d.commit(); } }, e.locked ? '🔒' : '🔓'));
+        h('button', { class: e.hidden ? '' : 'on', title: 'Show / hide', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.hidden = !el.hidden; }); d.commit(); d.touch(); } }, ic(e.hidden ? 'eyeOff' : 'eye')),
+        h('button', { class: e.locked ? 'on' : '', title: 'Lock', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.locked = !el.locked; }); d.commit(); } }, ic(e.locked ? 'lock' : 'unlock')));
       row2.onclick = (ev) => d.select(ev.shiftKey ? (sel.includes(e.id) ? sel.filter(i => i !== e.id) : [...sel, e.id]) : [e.id]);
       row2.ondragstart = (ev) => ev.dataTransfer.setData('text/plain', e.id);
       row2.ondragover = (ev) => { ev.preventDefault(); row2.classList.add('drop'); };
@@ -320,8 +316,8 @@ export function mountDesignerUI(studio, els) {
     if (dom.undo) { dom.undo.disabled = !canUndo; dom.redo.disabled = !canRedo; }
   }
 
-  dom.undo = btn('↶ Undo', () => d.undo());
-  dom.redo = btn('↷ Redo', () => d.redo());
+  dom.undo = iconBtn('undo', () => d.undo(), { label: 'Undo', title: 'Undo' });
+  dom.redo = iconBtn('redo', () => d.redo(), { label: 'Redo', title: 'Redo' });
   updateUndoRedo({ canUndo: d.canUndo, canRedo: d.canRedo });
   topActions.append(dom.undo, dom.redo,
     btn('Download PDF', () => { try { const b = d.toPDF(); download(`${d.slug}.pdf`, b, 'application/pdf'); toast(`PDF · ${(b.length / 1024).toFixed(0)} KB`); } catch (e) { toast(e.message, 4000); } }, 'primary'));
@@ -333,7 +329,7 @@ export function mountDesignerUI(studio, els) {
   dom.project = h('div');
   left.append(h('div', { class: 'p-head' }, 'Add'), palette(), h('div', { class: 'p-head' }, 'Layers'), dom.layers, h('div', { class: 'p-head' }, 'Pages'), dom.pages, h('div', { class: 'p-head' }, 'Project'), dom.project);
   dom.body = h('div');
-  const bar = tabs([['design', 'Design'], ['data', 'Data'], ['export', 'Export']], tab, (id) => { tab = id; buildInspector(); });
+  const bar = tabs([['design', 'Design', 'sliders'], ['data', 'Data', 'database'], ['export', 'Export', 'download']], tab, (id) => { tab = id; buildInspector(); });
   right.append(bar, dom.body);
 
   on('change', () => { drawLeftParts(); buildInspector(); });

@@ -2,8 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Folio Studio — example</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Folio Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/studio.css">
   <!-- The engine resolves to the vendored copy of the @andojoks/folio-studio-js
        package (vendor/folio-studio-js/), produced by `npm run vendor`. -->
@@ -19,12 +22,17 @@
 <body>
   <div id="studio">
     <header class="topbar">
-      <div class="brand"><span class="logo">F</span><b>Folio</b> Studio</div>
-      <nav class="modes" id="modes"></nav>
+      <div class="brand"><span class="logo">F</span><span class="brand-name"><b>Folio</b> Studio</span></div>
+      <div class="doc-name" id="docName" title="Current document">Certificate</div>
       <div class="top-actions" id="topActions"></div>
+      <div class="panel-toggles">
+        <button id="toggleLeft" class="icon-btn" title="Toggle left panel"></button>
+        <button id="toggleRight" class="icon-btn" title="Toggle right panel"></button>
+      </div>
     </header>
     <main class="studio" id="studioGrid">
-      <aside class="panel left" id="left"></aside>
+      <nav class="rail" id="rail" aria-label="Modes"></nav>
+      <aside class="panel left" id="left" aria-label="Left panel"></aside>
       <section class="stage">
         <div class="stage-bar">
           <div class="seg" id="viewToggle">
@@ -46,9 +54,11 @@
         </div>
         <div id="viewportHost"></div>
       </section>
-      <aside class="panel right" id="right"></aside>
+      <aside class="panel right" id="right" aria-label="Right panel"></aside>
     </main>
     <footer class="status"><span id="status">Ready</span><span class="grow"></span><span id="statusRight"></span></footer>
+    <nav class="mobile-nav" id="mobileNav" aria-label="Modes"></nav>
+    <div class="backdrop" id="backdrop" hidden></div>
     <div class="toast" id="toast" hidden></div>
   </div>
   <script type="module" src="./js/main.js"></script>

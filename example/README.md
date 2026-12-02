@@ -11,14 +11,18 @@ npm start     # http://localhost:5173/example/
 
 ## Layout
 
-- `index.html` — the shell markup (topbar, mode nav, left/right panels, stage bar, status bar, toast) and the import map for the vendored engine.
-- `css/studio.css` — the studio look (moved from v1's `css/studio.css`).
-- `js/main.js` — boots `createStudio('#viewportHost', { autosave: true })`, wires the stage bar (view/pager/zoom), status bar and toast, mounts one mode UI at a time and remembers the last mode in localStorage (`folio-studio-mode`).
-- `js/ui.js` — the example's DOM/form toolkit (`h`, `btn`, `tabs`, `selectInput`, `dataForm`, `toast`, `download`, `pickFile`…).
-- `js/designerUI.js` — Add palette, Layers, Pages, Project, inspector (Design/Data/Export).
-- `js/libraryUI.js` — template gallery + Data/Theme/Export tabs.
-- `js/svgUI.js` — SVG source editor + Data/Export tabs.
-- `js/codeUI.js` — template module editor + Data/Export tabs.
+- `index.html` — the shell markup (topbar with document name and panel toggles, side mode rail, left/right panels, stage bar, status bar, mobile bottom nav, toast) and the import map for the vendored engine.
+- `css/studio.css` — the studio look: design tokens, dark topbar + mode rail, white panels, and the mobile rules (bottom nav, slide-over panels).
+- `js/main.js` — boots `createStudio('#viewportHost', { autosave: true })`, builds the mode rail (vertical icon tabs) and the mobile bottom nav, wires the stage bar (view/pager/zoom), panel toggles and drawers, status bar and toast, mounts one mode UI at a time and remembers the last mode in localStorage (`folio-studio-mode`).
+- `js/icons.js` — the icon library: Lucide-style inline SVGs (self-contained, no CDN), used by the rail, the panel tabs and every button.
+- `js/ui.js` — the example's DOM/form toolkit (`h`, `btn`, `iconBtn`, `tabs` — one reusable component for the mode rail and every panel tab bar — `panelTabs`, `selectInput`, `dataForm`, `jsonDataForm`, `toast`, `download`, `pickFile`…).
+- `js/designerUI.js` — Add palette, Layers, Pages, Project, inspector (Design/Data/Export). The Data tab is the template data as labelled form inputs (`dataForm`), not raw JSON.
+- `js/libraryUI.js` — template gallery + Data/Theme/Export tabs (data as inputs too).
+- `js/svgUI.js` — SVG source editor + Data/Export tabs (data as inputs via `jsonDataForm`).
+- `js/codeUI.js` — template module editor + Data/Export tabs (data as inputs via `jsonDataForm`).
+- `js/specUI.js` — spec (designer project JSON) editor + Export tab.
 - `js/exportUI.js` — the shared export panel (PDF/SVG/PNG + extras per mode).
 
 The example enables autosave (`storageKey: 'folio-studio-project'`) and keeps saved designs in localStorage under `folio-studio-saved`, exactly like v1.
+
+On narrow screens (≤ 900px) the mode rail becomes a bottom navigation bar and the side panels become slide-over drawers, toggled from the top bar or by tapping a mode.

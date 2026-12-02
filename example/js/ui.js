@@ -1,6 +1,8 @@
 // Example UI toolkit: tiny DOM helpers + reusable form widgets. No dependencies.
 // This is the example's own toolkit — the headless core never imports it.
 // Queries are scoped to the document; the example is a single page.
+import { ic } from './icons.js';
+export { ic };
 export const $ = (sel, root = document) => root.querySelector(sel);
 
 export function h(tag, props, ...kids) {
@@ -46,13 +48,35 @@ export const pickFile = (accept, as) => new Promise((res) => {
 // ---- layout widgets ----
 export const row = (label, ...ctrls) => h('div', { class: 'row' }, h('label', null, label), ctrls.length > 1 ? h('div', { class: 'inline' }, ctrls) : ctrls[0]);
 export const section = (title, ...body) => h('div', { class: 'p-sec' }, h('div', { class: 'p-head' }, title), h('div', { class: 'p-body' }, body));
-export function tabs(items, initial, onChange) {
-  const bar = h('div', { class: 'tabs' });
-  const draw = (cur) => { clear(bar); items.forEach(([id, label]) => bar.append(h('button', { class: id === cur ? 'on' : '', onclick: () => { draw(id); onChange(id); } }, label))); };
+export function tabs(items, initial, onChange, opts = {}) {
+  // items: [id, label, icon?] — the same component drives the mode rail
+  // (vertical, icons) and every panel tab bar (horizontal, icons + labels).
+  const bar = h('div', { class: 'tabs' + (opts.vertical ? ' vertical' : '') + (opts.className ? ' ' + opts.className : '') });
+  const draw = (cur) => {
+    clear(bar);
+    items.forEach(([id, label, icn]) => bar.append(h('button', {
+      class: id === cur ? 'on' : '', title: label, 'data-id': id,
+      onclick: () => { draw(id); onChange(id); }
+    }, icn ? ic(icn) : null, opts.vertical ? h('span', { class: 'tab-label' }, label) : h('span', null, label))));
+  };
   draw(initial);
   return bar;
 }
+/** A reusable tabbed panel: a tab bar plus a body that the caller fills.
+ *  Used by both side panels so left and right tabs behave the same. */
+export function panelTabs(items, initial, onChange, opts = {}) {
+  const wrap = h('div', { class: 'panel-tabs' });
+  const body = h('div', { class: 'panel-body' });
+  const bar = tabs(items, initial, (id) => { onChange(id, body); }, opts);
+  wrap.append(bar, body);
+  onChange(initial, body);
+  return { wrap, body, bar };
+}
 export const btn = (label, onclick, cls = '') => h('button', { class: 'btn ' + cls, onclick }, label);
+/** Icon button: an icon with an optional label and title. */
+export function iconBtn(name, onclick, { label = '', title = '', cls = '' } = {}) {
+  return h('button', { class: 'icon-btn ' + cls, title: title || label, onclick }, ic(name), label ? h('span', null, label) : null);
+}
 
 export function textInput(value, onInput, attrs = {}) {
   return h('input', { type: 'text', value: value ?? '', oninput: (e) => onInput(e.target.value), ...attrs });
@@ -137,4 +161,30 @@ export function dataForm(obj, onChange) {
   };
   for (const k of Object.keys(obj)) { const f = fieldFor(k, obj[k], (v) => { obj[k] = v; }); if (f) root.append(f); }
   return root;
+}
+
+// ---- data as inputs, from a JSON string ----
+// Parses a JSON string into an object and renders it with dataForm (real
+// labelled inputs, not a raw JSON textarea). `setData` receives the mutated
+// object (the mode controllers accept an object and stringify it). An
+// "add field" row lets the user grow an empty or sparse data object.
+export function jsonDataForm(jsonStr, setData, onChange) {
+  const box = h('div');
+  let obj = {};
+  try { const p = JSON.parse(jsonStr || '{}'); if (p && typeof p === 'object' && !Array.isArray(p)) obj = p; } catch { obj = {}; }
+  const render = () => {
+    clear(box);
+    box.append(dataForm(obj, () => { setData(obj); onChange && onChange(); }));
+    const key = h('input', { type: 'text', placeholder: 'new field name…' });
+    const add = btn('Add field', () => {
+      const k = key.value.trim();
+      if (!k || k in obj) return;
+      obj[k] = '';
+      setData(obj); onChange && onChange();
+      render();
+    }, 'sm');
+    box.append(h('div', { class: 'add-field' }, key, add));
+  };
+  render();
+  return box;
 }

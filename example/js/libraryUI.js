@@ -61,7 +61,7 @@ export function mountLibraryUI(studio, els) {
   };
   const drawRight = () => {
     if (!lib.getData()) return;
-    const bar = tabs([['data', 'Data'], ['theme', 'Theme'], ['export', 'Export']], tab, (id) => { tab = id; drawBody(); });
+    const bar = tabs([['data', 'Data', 'database'], ['theme', 'Theme', 'palette'], ['export', 'Export', 'download']], tab, (id) => { tab = id; drawBody(); });
     clear(right); right.append(bar, body); drawBody();
   };
   drawRight();

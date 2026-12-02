@@ -3,7 +3,7 @@
 // imports nothing from the core internals (no js/designer.js, no js/stage.js…).
 // The shell markup lives in index.html; this file wires it up.
 import { createStudio } from '../../js/app.js';
-import { $, h, clear, toast } from './ui.js';
+import { $, h, clear, toast, tabs, ic } from './ui.js';
 import { mountDesignerUI } from './designerUI.js';
 import { mountLibraryUI } from './libraryUI.js';
 import { mountSvgUI } from './svgUI.js';
@@ -11,10 +11,16 @@ import { mountCodeUI } from './codeUI.js';
 import { mountSpecUI } from './specUI.js';
 
 const MODE_UI = { designer: mountDesignerUI, library: mountLibraryUI, svg: mountSvgUI, code: mountCodeUI, spec: mountSpecUI };
-const LEFT_WIDTH = { code: '560px minmax(0, 1fr) 320px', spec: '560px minmax(0, 1fr) 320px', svg: '520px minmax(0, 1fr) 320px' };
+const MODE_ICON = { library: 'library', designer: 'designer', svg: 'svg', code: 'code', spec: 'spec' };
+const LEFT_WIDTH = {
+  code: '68px 560px minmax(0, 1fr) 320px',
+  spec: '68px 560px minmax(0, 1fr) 320px',
+  svg: '68px 520px minmax(0, 1fr) 320px',
+};
 
 const studioEl = $('#studioGrid');   // the .studio grid: per-mode left widths go here
 const left = $('#left'), right = $('#right'), topActions = $('#topActions'), stageExtra = $('#stageExtra');
+const rail = $('#rail'), mobileNav = $('#mobileNav'), backdrop = $('#backdrop');
 const savedMode = localStorage.getItem('folio-studio-mode');
 
 const studio = await createStudio('#viewportHost', {
@@ -23,10 +29,36 @@ const studio = await createStudio('#viewportHost', {
   storageKey: 'folio-studio-project'
 });
 
-// ---- mode nav ----
-const nav = $('#modes');
+// ---- drawers (mobile): the side panels slide over the stage ----
+const isMobile = () => window.matchMedia('(max-width: 900px)').matches;
+function openDrawer(which) {
+  if (!isMobile()) return;
+  left.classList.toggle('open', which === 'left');
+  right.classList.toggle('open', which === 'right');
+  backdrop.hidden = which == null;
+}
+function closeDrawers() { openDrawer(null); }
+backdrop.onclick = closeDrawers;
+$('#toggleLeft').append(ic('panelLeft'));
+$('#toggleLeft').onclick = () => openDrawer(left.classList.contains('open') ? null : 'left');
+$('#toggleRight').append(ic('panelRight'));
+$('#toggleRight').onclick = () => openDrawer(right.classList.contains('open') ? null : 'right');
+
+// ---- mode nav: the side rail (desktop) and the bottom nav (mobile) ----
+function goMode(id) {
+  studio.go(id, id === 'library' ? undefined : studio.library.getTemplateContext());
+  if (isMobile()) openDrawer('left');
+}
+const railTabs = tabs(
+  Object.entries(studio.modes).map(([id, m]) => [id, m.label, MODE_ICON[id]]),
+  studio.mode, goMode, { vertical: true, className: 'rail-tabs' });
+rail.append(railTabs);
 for (const [id, m] of Object.entries(studio.modes)) {
-  nav.append(h('button', { 'data-mode': id, onclick: () => studio.go(id, id === 'library' ? undefined : studio.library.getTemplateContext()) }, m.label));
+  mobileNav.append(h('button', { 'data-mode': id, onclick: () => goMode(id) }, ic(MODE_ICON[id]), h('span', null, m.label)));
+}
+function syncModeNav(id) {
+  rail.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.id === id));
+  mobileNav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === id));
 }
 
 // ---- stage bar ----
@@ -43,18 +75,31 @@ $('#zoomFit').onclick = () => studio.stage.fit();
 
 // ---- per-mode UI ----
 let unmount = null;
+function syncDocName() {
+  let name = '';
+  try {
+    if (studio.mode === 'library') name = studio.library.getTemplate(studio.library.getName())?.title || 'Library';
+    else if (studio.mode === 'designer') name = studio.designer.name || 'Untitled design';
+    else if (studio.mode === 'svg') name = studio.svg.getName() || 'SVG';
+    else if (studio.mode === 'code') name = studio.code.getName() || 'Template';
+    else if (studio.mode === 'spec') name = studio.spec.getName() || 'Spec';
+  } catch { name = ''; }
+  $('#docName').textContent = name || studio.modes[studio.mode]?.label || studio.mode;
+}
 function mountMode(id) {
   if (unmount) { unmount(); unmount = null; }
   for (const el of [left, right, topActions, stageExtra]) clear(el);
   studioEl.style.gridTemplateColumns = LEFT_WIDTH[id] || '';
   const mount = MODE_UI[id];
   if (mount) unmount = mount(studio, { left, right, topActions, stageExtra }) || null;
-  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === id));
+  syncModeNav(id);
   localStorage.setItem('folio-studio-mode', id);
+  syncDocName();
 }
 
 // ---- studio events -> shell ----
 studio.on('mode', ({ mode }) => mountMode(mode));
+studio.on('change', () => syncDocName());
 studio.on('page', ({ page, pageCount }) => { $('#pageLabel').textContent = `${page + 1} / ${pageCount}`; });
 studio.on('zoom', ({ zoom }) => { $('#zoomLabel').textContent = Math.round(zoom * 100) + '%'; });
 studio.on('view', ({ view }) => {
