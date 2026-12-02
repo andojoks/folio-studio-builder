@@ -68,7 +68,7 @@ Returns `{ stage, designer, library, svg, code, modes, go, mode, on, off, destro
 
 ### Modes — `studio.go(id, payload)`, `studio.mode`, `studio.modes`
 
-`go('library' | 'designer' | 'svg' | 'code', payload)` switches modes. Payloads: designer accepts `{ project | starter | json }`; code accepts `{ template, data, theme, source }`; svg accepts `{ source }`. `modes` maps ids to `{ id, label }`.
+`go('library' | 'designer' | 'svg' | 'code' | 'spec', payload)` switches modes. Payloads: designer accepts `{ project | starter | json }`; code accepts `{ template, data, theme, source }`; svg accepts `{ source }`; spec accepts none (it always shows the Designer's current project). `modes` maps ids to `{ id, label }`.
 
 ### Designer — `studio.designer`
 
@@ -91,6 +91,10 @@ Exports (all return data — never download): `toPDF()`, `toSVG(page?, {live})`,
 ### Code mode — `studio.code`
 
 `setSource(jsText)`, `setData(jsonText)`, `setOptions(jsonText)`, `run()`, `loadTemplate(name)`, `loadSource(name, source)`, `loadSkeleton()`, `getSource()` / `getLabel()` / `getData()` / `getOptions()` / `getTemplates()` / `getDoc()` / `getTemplateSource()`, `toPDF()` / `toSVG()` / `toSVGs()` / `toPNG()`.
+
+### Spec mode — `studio.spec`
+
+The designer project as JSON — the same spec the PHP port's `Spec::buildDoc` consumes. `setSource(jsonText)`, `run()`, `applyToDesigner()`, `getSource()` / `getName()` / `getDoc()`, `toPDF()` / `toSVG()` / `toSVGs()` / `toPNG()`. Activating the tab loads the Designer's current project; it reloads only when the project changed, so edits made in the Spec tab survive switching away and back. Editing the JSON and running previews it live (like the Code tab); `Apply to Designer` loads the spec into the Designer tab.
 
 ### Events — `studio.on(event, cb)` / `studio.off(event, cb)`
 

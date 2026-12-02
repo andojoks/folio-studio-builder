@@ -8,7 +8,7 @@
 // below, Google Maps style. State is instance-scoped, so several studios can
 // live on one page.
 //
-//   studio.go('designer')                 // switch mode: library | designer | svg | code
+//   studio.go('designer')                 // switch mode: library | designer | svg | code | spec
 //   studio.designer.addElement('text')    // designer operations
 //   studio.library.selectTemplate('invoice')
 //   studio.stage.setZoom(1.5)             // stage operations
@@ -24,6 +24,7 @@ import { Designer } from './designer.js';
 import { Library } from './library.js';
 import { SvgMode } from './svgmode.js';
 import { CodeMode } from './codemode.js';
+import { SpecMode } from './specmode.js';
 import { initFonts } from './engine.js';
 
 function createEmitter() {
@@ -54,7 +55,9 @@ export async function createStudio(container, options = {}) {
   const library = new Library(ctx);
   const svg = new SvgMode(ctx);
   const code = new CodeMode(ctx);
-  const modes = { library, designer, svg, code };
+  ctx.designer = designer; // SpecMode reads the Designer's current project
+  const spec = new SpecMode(ctx);
+  const modes = { library, designer, svg, code, spec };
 
   let current = null;
   function go(id, payload) {
@@ -76,7 +79,7 @@ export async function createStudio(container, options = {}) {
   go(options.mode || 'library');
 
   const studio = {
-    stage, designer, library, svg, code, modes, go,
+    stage, designer, library, svg, code, spec, modes, go,
     get mode() { return current?.id || null; },
     on: (ev, cb) => events.on(ev, cb),
     off: (ev, cb) => events.off(ev, cb),

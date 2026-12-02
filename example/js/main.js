@@ -8,9 +8,10 @@ import { mountDesignerUI } from './designerUI.js';
 import { mountLibraryUI } from './libraryUI.js';
 import { mountSvgUI } from './svgUI.js';
 import { mountCodeUI } from './codeUI.js';
+import { mountSpecUI } from './specUI.js';
 
-const MODE_UI = { designer: mountDesignerUI, library: mountLibraryUI, svg: mountSvgUI, code: mountCodeUI };
-const LEFT_WIDTH = { code: '560px minmax(0, 1fr) 320px', svg: '520px minmax(0, 1fr) 320px' };
+const MODE_UI = { designer: mountDesignerUI, library: mountLibraryUI, svg: mountSvgUI, code: mountCodeUI, spec: mountSpecUI };
+const LEFT_WIDTH = { code: '560px minmax(0, 1fr) 320px', spec: '560px minmax(0, 1fr) 320px', svg: '520px minmax(0, 1fr) 320px' };
 
 const studioEl = $('#studioGrid');   // the .studio grid: per-mode left widths go here
 const left = $('#left'), right = $('#right'), topActions = $('#topActions'), stageExtra = $('#stageExtra');
