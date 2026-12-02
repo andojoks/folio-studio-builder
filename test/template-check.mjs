@@ -264,10 +264,12 @@ for (const name of ['certificate', 'invoice']) {
   const card = BUILTIN_ELEMENTS.find(x => x.id === 'card');
   let n = 0;
   const made = [];
+  const commitFlags = [];
   const stubDesigner = {
-    addElement(type, over) {
+    addElement(type, over, opts) {
       const e = { id: 'stub-' + (++n), type, x: 80, y: 80, w: over.w ?? 100, h: over.h ?? 40, ...over };
       made.push(e);
+      commitFlags.push(opts?.commit);
       return e;
     },
     updateElement(id, patch) {
@@ -285,6 +287,10 @@ for (const name of ['certificate', 'invoice']) {
   assert.equal(parts[1].y, parts[0].y + 24, 'elements: Card title should sit 24px below the card top');
   assert.equal(parts[2].x, parts[0].x + 30, 'elements: Card body should sit 30px right of the card');
   assert.equal(parts[2].y, parts[0].y + 68, 'elements: Card body should sit 68px below the card top');
+  // A compound must NOT commit per part — the parts are added with
+  // { commit: false } so addElementFromDef's single commit after the factory
+  // makes the whole compound one undo step.
+  assert(commitFlags.every(c => c === false), `elements: compound parts should be added with { commit: false }, got ${JSON.stringify(commitFlags)}`);
   console.log(`\nelements: ${BUILTIN_ELEMENTS.length} built-in defs in ${ELEMENT_CATEGORIES.length} categories, search + registry + factories verified`);
 }
 

@@ -340,12 +340,16 @@ export class Designer {
   }
 
   // ---- element mutations ----------------------------------------------------------------------
-  addElement(type, over = {}) {
+  /** Add one element, centred on the page and selected. `opts.commit === false`
+   *  skips the history commit — used by compound factories so a multi-part
+   *  add records a single history entry (addElementFromDef commits once). */
+  addElement(type, over = {}, opts = {}) {
     const e = newElement(type, over);
     e.x = round((this.P.width - e.w) / 2);
     e.y = round((this.P.height - Math.max(e.h, 40)) / 2);
     this.cur().elements.push(e);
-    this.commit(); this.select([e.id]); this.schedule();
+    if (opts.commit !== false) this.commit();
+    this.select([e.id]); this.schedule();
     return e;
   }
   /** Add an image from a File (decodes it to size it, capped at 420px). */

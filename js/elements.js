@@ -33,12 +33,14 @@ const CHEVRON_D = 'M25 20 L65 60 L25 100';                            // >, 90x1
 const PLUS_D = 'M60 20 L60 100 M20 60 L100 60';                       // +, 120x120
 const CHECK_D = 'M25 65 L50 90 L95 30';                               // ✓, 120x120
 
-/** Compound helper: add the parts (each centred by addElement), then
- *  reposition parts 2..n relative to the first part's centred box. `parts`
- *  is [type, over, dx, dy] — dx/dy are offsets from the first part's
- *  top-left corner. Returns the created elements. */
+/** Compound helper: add the parts (each centred by addElement, WITHOUT a
+ *  history commit per part), then reposition parts 2..n relative to the
+ *  first part's centred box. `parts` is [type, over, dx, dy] — dx/dy are
+ *  offsets from the first part's top-left corner. The caller (addElementFromDef)
+ *  commits once after the factory runs, so the whole compound is one undo step.
+ *  Returns the created elements. */
 export function compound(d, parts) {
-  const made = parts.map(([type, over]) => d.addElement(type, over));
+  const made = parts.map(([type, over]) => d.addElement(type, over, { commit: false }));
   const [first] = made;
   for (let i = 1; i < made.length; i++) {
     const [, , dx = 0, dy = 0] = parts[i];

@@ -186,6 +186,12 @@ button { cursor: pointer; }
 .tabs button .ic svg { width: 16px; height: 16px; }
 .tabs button:hover { color: var(--text); }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+/* The left panel carries four tabs (Elements / Layers / Pages / Project, and
+ * Data / Assets / Theme / Export in the Library) — icon + label does not fit
+ * in 300px (260px under 1180px), so the last label clipped ("Proj…"). Keep
+ * the left-panel tabs text-only and compact so every label fits. */
+.panel.left .tabs button { font-size: 12px; gap: 4px; padding: 12px 2px 10px; }
+.panel.left .tabs button .ic { display: none; }
 .tabs.vertical { flex-direction: column; border-bottom: 0; padding: 0; }
 .row { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; margin: 8px 0; }
 .row > label { color: var(--muted); font-size: 12px; font-weight: 500; }
