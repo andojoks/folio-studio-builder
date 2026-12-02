@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Folio Studio — example</title>
+  <link rel="stylesheet" href="css/studio.css">
+  <!-- The engine resolves to the vendored copy of the @andojoks/folio-studio-js
+       package (vendor/folio-studio-js/), produced by `npm run vendor`. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "@andojoks/folio-studio-js": "../vendor/folio-studio-js/src/index.js",
+      "@andojoks/folio-studio-js/": "../vendor/folio-studio-js/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="studio">
+    <header class="topbar">
+      <div class="brand"><span class="logo">F</span><b>Folio</b> Studio</div>
+      <nav class="modes" id="modes"></nav>
+      <div class="top-actions" id="topActions"></div>
+    </header>
+    <main class="studio" id="studioGrid">
+      <aside class="panel left" id="left"></aside>
+      <section class="stage">
+        <div class="stage-bar">
+          <div class="seg" id="viewToggle">
+            <button data-view="design" class="on" title="Rendered by the Folio engine">Design</button>
+            <button data-view="pdf" title="The actual PDF, in your browser's viewer">PDF</button>
+          </div>
+          <div class="pager" id="pager">
+            <button id="prevPage" title="Previous page">‹</button>
+            <span id="pageLabel">1 / 1</span>
+            <button id="nextPage" title="Next page">›</button>
+          </div>
+          <div class="stage-extra" id="stageExtra"></div>
+          <div class="zoom">
+            <button id="zoomOut" title="Zoom out">−</button>
+            <button id="zoomLabel" title="Reset to 100%">100%</button>
+            <button id="zoomIn" title="Zoom in">+</button>
+            <button id="zoomFit" title="Fit to window">Fit</button>
+          </div>
+        </div>
+        <div id="viewportHost"></div>
+      </section>
+      <aside class="panel right" id="right"></aside>
+    </main>
+    <footer class="status"><span id="status">Ready</span><span class="grow"></span><span id="statusRight"></span></footer>
+    <div class="toast" id="toast" hidden></div>
+  </div>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

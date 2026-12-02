@@ -1,7 +1,10 @@
-// SVG mode: paste or open SVG markup with {{placeholders}}, bind JSON data, preview live, export PDF/SVG.
-import { h, clear, tabs, btn, debounce, toast, download, pickFile, section } from './ui.js';
+// SVG mode: edit SVG markup with {{placeholders}}, bind JSON data, preview live.
+// Headless: an instance-bound controller. It owns the source/data state and the
+// rendered document; the importer renders the editor and the data panel from
+// the getters below and the 'change' event.
 import { Folio, registry } from './engine.js';
-import { exportPanel } from './exports.js';
+import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
+import { debounce } from './util.js';
 
 const BLANK = `<svg xmlns="http://www.w3.org/2000/svg" width="595" height="420" viewBox="0 0 595 420" font-family="Poppins">
   <defs>
@@ -28,47 +31,66 @@ const MENU_DATA = {
     { name: 'Poulet DG', price: 18, y: 496, dy: 514, desc: 'Free-range chicken sautéed with ripe plantain, carrots and green beans in a savoury tomato sauce.' },
     { name: 'Suya-Spiced Lamb Chops', price: 24, y: 560, dy: 578, desc: 'Marinated in yaji spice, flame-grilled and served with jollof rice and kachumbari.' }] };
 
-const state = { src: null, data: null, name: 'svg-design', doc: null };
+export class SvgMode {
+  id = 'svg';
+  label = 'SVG';
 
-export const svgMode = {
-  id: 'svg', label: 'SVG',
-  async enter(ctx) {
-    const { stage } = ctx;
-    ctx.leftWidth(520);
-    if (state.src === null) { state.src = BLANK; state.data = JSON.stringify(BLANK_DATA, null, 2); }
-    const editor = h('textarea', { class: 'code', spellcheck: false, value: state.src });
-    const dataTa = h('textarea', { class: 'json-area', spellcheck: false, value: state.data });
-    const msg = h('div', { class: 'hint' });
-    const run = () => {
-      try {
-        let data = {}; try { data = JSON.parse(state.data || '{}'); msg.textContent = 'Data: valid JSON'; msg.style.color = ''; } catch (e) { msg.textContent = 'Data: ' + e.message; msg.style.color = '#dc2626'; }
-        state.doc = Folio.fromSVG(state.src, data, { fontRegistry: registry, title: state.name });
-        stage.show(state.doc); ctx.status('SVG template · ' + (state.src.length / 1024).toFixed(1) + ' KB source');
-      } catch (e) { stage.error(e); }
-    };
-    const rerun = debounce(run, 250);
-    editor.oninput = () => { state.src = editor.value; rerun(); };
-    editor.onkeydown = (e) => { if (e.key === 'Tab') { e.preventDefault(); const s = editor.selectionStart; editor.setRangeText('  ', s, editor.selectionEnd, 'end'); editor.oninput(); } };
-    dataTa.oninput = () => { state.data = dataTa.value; rerun(); };
-    const load = (src, data, name) => { state.src = src; state.data = JSON.stringify(data, null, 2); state.name = name; editor.value = state.src; dataTa.value = state.data; run(); stage.fit(); };
-    ctx.left.append(h('div', { class: 'editor-wrap' },
-      h('div', { class: 'editor-title' }, 'SVG source', h('span', { class: 'grow' }),
-        h('button', { onclick: async () => { const r = await pickFile('.svg,image/svg+xml', 'text'); if (r) load(r.data, JSON.parse(state.data || '{}'), r.file.name.replace(/\.svg$/, '')); } }, 'Open .svg…'),
-        h('button', { onclick: async () => { const t = await (await fetch(new URL('../assets/menu.svg', import.meta.url))).text(); load(t, MENU_DATA, 'menu'); } }, 'Menu example'),
-        h('button', { onclick: () => load(BLANK, BLANK_DATA, 'svg-design') }, 'Blank')),
-      editor));
-    const body = h('div');
-    let t = 'data';
-    const draw = () => {
-      clear(body);
-      if (t === 'data') body.append(section('Template data (JSON)',
-        h('p', { class: 'hint' }, 'Bound into the SVG before conversion: ', h('code', null, '{{name}}'), ' ', h('code', null, '{{price | currency}}'), ' ', h('code', null, '{{#each items}}…{{/each}}'), ' ', h('code', null, '{{#if x}}…{{/if}}'), '.'), dataTa, msg,
-        h('p', { class: 'hint' }, 'Text wraps with SVG 2 ', h('code', null, 'inline-size'), ' + CSS ', h('code', null, 'text-align'), ' / ', h('code', null, 'line-height'), '. Fonts: Lora, Poppins, Playfair Display, Cinzel, Great Vibes, Pinyon Script (or add your own in Designer › Fonts).')));
-      else body.append(exportPanel({ getDoc: () => state.doc || Folio.fromSVG(state.src, JSON.parse(state.data || '{}'), { fontRegistry: registry }), getName: () => state.name, getPage: () => 0,
-        extras: [btn('Download SVG source', () => download(`${state.name}.template.svg`, state.src, 'image/svg+xml'))] }));
-    };
-    ctx.right.append(tabs([['data', 'Data'], ['export', 'Export']], 'data', (id) => { t = id; draw(); }), body);
-    draw(); run(); stage.fit();
-  },
-  leave() {}
-};
+  constructor(ctx) {
+    this.stage = ctx.stage;
+    this.events = ctx.events;
+    this.src = null; this.data = null; this.name = 'svg-design'; this.doc = null;
+    this.rerun = debounce(() => this.run(), 250);
+  }
+
+  get emit() { return this.events.emit.bind(this.events); }
+
+  activate() {
+    if (this.src === null) { this.src = BLANK; this.data = JSON.stringify(BLANK_DATA, null, 2); }
+    this.run();
+    this.stage.fit();
+  }
+  deactivate() {}
+
+  getSource() { return this.src; }
+  getData() { return this.data; }
+  getName() { return this.name; }
+  setSource(src) { this.src = src; this.rerun(); }
+  setData(data) { this.data = typeof data === 'string' ? data : JSON.stringify(data, null, 2); this.rerun(); }
+  loadBlank() { this.load(BLANK, BLANK_DATA, 'svg-design'); }
+  async loadMenu() {
+    const t = await (await fetch(new URL('../assets/menu.svg', import.meta.url))).text();
+    this.load(t, MENU_DATA, 'menu');
+  }
+  loadFile(content, name) {
+    let data = {};
+    try { data = JSON.parse(this.data || '{}'); } catch { /* keep {} */ }
+    this.load(content, data, name);
+  }
+  load(src, data, name) {
+    this.src = src;
+    this.data = JSON.stringify(data, null, 2);
+    this.name = name;
+    this.run();
+    this.stage.fit();
+  }
+
+  run() {
+    try {
+      let data = {};
+      try { data = JSON.parse(this.data || '{}'); } catch (e) { this.emit('status', { text: 'Data: ' + e.message }); }
+      this.doc = Folio.fromSVG(this.src, data, { fontRegistry: registry, title: this.name });
+      this.stage.show(this.doc);
+      this.emit('status', { text: 'SVG template · ' + (this.src.length / 1024).toFixed(1) + ' KB source' });
+      this.emit('change', { name: this.name });
+    } catch (e) { this.stage.error(e); }
+  }
+
+  getDoc() { return this.doc || Folio.fromSVG(this.src, JSON.parse(this.data || '{}'), { fontRegistry: registry }); }
+  getPage() { return 0; }
+  getSvgSource() { return this.src; }
+  get slug() { return slugify(this.name); }
+  toPDF() { return pdfBytes(this.getDoc()); }
+  toSVG(page = 0, { live = false } = {}) { return svgBytes(this.getDoc(), page, { live }); }
+  toSVGs({ live = false } = {}) { return svgsBytes(this.getDoc(), { live }); }
+  toPNG(page = 0, scale = 2) { return pngBytes(this.getDoc(), page, scale); }
+}

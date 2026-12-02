@@ -1,7 +1,7 @@
 // Designer document model + the renderer that turns it into a Folio document.
 import { newDoc } from './engine.js';
 import { FILTERS } from '@andojoks/folio-studio-js';
-import { uid, clone } from './ui.js';
+import { uid, clone } from './util.js';
 
 export const PAGE_PRESETS = { A4: [793.7, 1122.5], 'A4 landscape': [1122.5, 793.7], A5: [559.4, 793.7], A6: [396.9, 559.4], Letter: [816, 1056], 'Letter landscape': [1056, 816],
   'ID card': [324, 204], 'Business card': [336, 192], 'Square 1080': [1080, 1080], 'Slide 16:9': [1280, 720] };

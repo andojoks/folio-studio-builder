@@ -1,0 +1,343 @@
+// Designer UI for the example: palette, layers, pages, project, inspector.
+// Renders into the shell panels the example owns, driven entirely by the
+// headless Designer controller (studio.designer) and its events. Nothing here
+// touches the engine or the core internals — every operation goes through the
+// controller's public API.
+import { h, clear, section, tabs, btn, row, selectInput, toast, download, pickFile, clone, toHex6 } from './ui.js';
+import { exportPanel } from './exportUI.js';
+
+const round = (n, d = 2) => +(+n).toFixed(d);
+const ACCENT = '#4f46e5';
+
+export function mountDesignerUI(studio, els) {
+  const d = studio.designer;
+  const { left, right, topActions, stageExtra } = els;
+  let tab = 'design';
+  let fields = [];
+  let dom = {};
+  const subs = [];
+  const on = (ev, cb) => { studio.on(ev, cb); subs.push([ev, cb]); };
+
+  // ---- inspector field helpers (live inputs bound to the project) ----
+  const live = (el, get) => { fields.push([el, get]); return el; };
+  function syncFields() {
+    for (const [el, get] of fields) {
+      if (document.activeElement === el || !el.isConnected) continue;
+      const v = get();
+      if (el.type === 'checkbox') el.checked = !!v; else if (el.value !== String(v)) el.value = v;
+    }
+  }
+  const nf = (get, set, a = {}) => {
+    const el = h('input', { type: 'number', step: a.step ?? 1, min: a.min, max: a.max, value: round(get()) });
+    el.addEventListener('input', () => { if (el.value !== '') { set(parseFloat(el.value)); d.touch(); } });
+    el.addEventListener('change', () => d.commit());
+    return live(el, () => round(get()));
+  };
+  const tf = (get, set, a = {}) => {
+    const el = a.area ? h('textarea', { rows: a.rows || 3, value: get() }) : h('input', { type: 'text', value: get(), placeholder: a.placeholder });
+    el.addEventListener('input', () => { set(el.value); d.touch(); });
+    el.addEventListener('change', () => d.commit());
+    return live(el, get);
+  };
+  const cf = (get, set) => {
+    const el = h('input', { type: 'color', value: toHex6(get()) });
+    el.addEventListener('input', () => { set(el.value); d.touch(); });
+    el.addEventListener('change', () => d.commit());
+    return live(el, () => toHex6(get()));
+  };
+  const sf = (get, opts, set) => { const el = selectInput(get(), opts, (v) => { set(v); d.commit(); d.touch(); }); return live(el, get); };
+  const cb = (get, set) => { const el = h('input', { type: 'checkbox', checked: get() }); el.addEventListener('change', () => { set(el.checked); d.commit(); d.touch(); }); return live(el, get); };
+  const rf = (get, set, a) => {
+    const el = h('input', { type: 'range', min: a.min, max: a.max, step: a.step, value: get() });
+    el.addEventListener('input', () => { set(parseFloat(el.value)); d.touch(); });
+    el.addEventListener('change', () => d.commit());
+    return live(el, get);
+  };
+
+  function gradCss(pt) { const st = pt.stops.map(s => `${s.c} ${Math.round(s.o * 100)}%`).join(','); return `linear-gradient(90deg,${st})`; }
+  const solid = (color) => ({ type: 'solid', color });
+  function paintEditor(label, get, set, { none = true } = {}) {
+    const wrap = h('div', { class: 'paint' });
+    const draw = () => {
+      clear(wrap); const pt = get(), type = pt ? pt.type : 'none';
+      const change = (v) => {
+        if (v === 'none') set(null);
+        else if (v === 'solid') set(solid(pt?.type === 'solid' ? pt.color : pt?.stops?.[0]?.c ?? '#4f46e5'));
+        else { const a = pt?.type === 'solid' ? pt.color : pt?.stops?.[0]?.c ?? '#4f46e5', b = pt?.stops?.[1]?.c ?? '#a855f7'; set({ type: v, angle: pt?.angle ?? 135, stops: pt?.stops ?? [{ o: 0, c: a, a: 1 }, { o: 1, c: b, a: 1 }] }); }
+        d.commit(); draw(); d.touch();
+      };
+      wrap.append(row(label, selectInput(type, [...(none ? [['none', 'None']] : []), ['solid', 'Solid colour'], ['linear', 'Linear gradient'], ['radial', 'Radial gradient']], change)));
+      if (type === 'solid') wrap.append(row('Colour', cf(() => get()?.color ?? '#000000', (v) => { get().color = v; })));
+      if (type === 'linear' || type === 'radial') {
+        wrap.append(h('div', { class: 'swatch-prev', style: { background: gradCss(pt) } }));
+        if (type === 'linear') wrap.append(row('Angle', rf(() => get().angle ?? 180, (v) => { get().angle = v; }, { min: 0, max: 360, step: 1 })));
+        pt.stops.forEach((s, i) => {
+          wrap.append(h('div', { class: 'stop' },
+            cf(() => s.c, (v) => { s.c = v; }),
+            rf(() => s.o, (v) => { s.o = v; get().stops.sort((x, y) => x.o - y.o); }, { min: 0, max: 1, step: 0.01 }),
+            nf(() => s.a ?? 1, (v) => { s.a = Math.max(0, Math.min(1, v)); }, { step: 0.1, min: 0, max: 1 }),
+            pt.stops.length > 2 ? btn('✕', () => { pt.stops.splice(i, 1); d.commit(); draw(); d.touch(); }, 'sm icon') : h('span')));
+        });
+        wrap.append(h('div', { class: 'btns' }, btn('+ Stop', () => { pt.stops.push({ o: 0.5, c: pt.stops[pt.stops.length - 1].c, a: 1 }); pt.stops.sort((x, y) => x.o - y.o); d.commit(); draw(); d.touch(); }, 'sm'),
+          h('span', { class: 'hint', style: { margin: 0 } }, 'colour · position · opacity')));
+      }
+    };
+    draw();
+    return wrap;
+  }
+  const strokeEditor = (e) => {
+    const w = h('div', { class: 'paint' });
+    const draw = () => {
+      clear(w);
+      w.append(row('Stroke', selectInput(e.stroke ? 'on' : 'off', [['off', 'None'], ['on', 'Line']], (v) => { e.stroke = v === 'on' ? { color: '#111827', width: 2, dash: '' } : null; d.commit(); draw(); d.touch(); })));
+      if (e.stroke) {
+        w.append(row('Colour', cf(() => e.stroke.color, (v) => { e.stroke.color = v; })), row('Width', nf(() => e.stroke.width, (v) => { e.stroke.width = Math.max(0, v); }, { step: 0.5, min: 0 })),
+          row('Dash', tf(() => e.stroke.dash || '', (v) => { e.stroke.dash = v; }, { placeholder: 'e.g. 6 3' })));
+      }
+    };
+    draw(); return w;
+  };
+
+  // ---- inspector ----
+  function fontOptions() { return d.fontFamilies().map(f => [f, f]); }
+  function textProps(e) {
+    const t = e.text, box = h('div');
+    const keys = Object.keys(d.getData() || {});
+    box.append(section('Text',
+      row('Content', tf(() => t.content, (v) => { t.content = v; }, { area: true, rows: 3 })),
+      keys.length ? row('Insert field', selectInput('', [['', 'Insert {{field}}…'], ...keys.map(k => [k, k])], (v) => { if (v) { t.content += `{{${v}}}`; d.commit(); buildInspector(); } })) : null,
+      h('p', { class: 'hint' }, 'Double-click the text on the canvas to edit in place. Use ', h('code', null, '{{name}}'), ' to bind data; filters: ', h('code', null, '{{name | upper}}'), '.'),
+      row('Font', sf(() => t.font, fontOptions(), (v) => { t.font = v; const ws = d.fontWeights(v); if (!ws.includes(t.weight)) t.weight = ws.includes(400) ? 400 : ws[0]; buildInspector(); })),
+      row('Weight', sf(() => t.weight, d.fontWeights(t.font).map(w => [w, w]), (v) => { t.weight = +v; })),
+      row('Size', nf(() => t.size, (v) => { t.size = Math.max(1, v); }, { min: 1 }), h('label', { style: { display: 'flex', gap: '4px', alignItems: 'center', fontSize: '12px' } }, cb(() => t.italic, (v) => { t.italic = v; }), 'Italic')),
+      paintEditor('Colour', () => e.fill, (v) => { e.fill = v; }, { none: false }),
+      row('Align', sf(() => t.align, [['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['justify', 'Justify']], (v) => { t.align = v; })),
+      row('Line height', nf(() => t.lineHeight, (v) => { t.lineHeight = Math.max(0.5, v); }, { step: 0.05 })),
+      row('Letter space', nf(() => t.letterSpacing, (v) => { t.letterSpacing = v; }, { step: 0.5 })),
+      row('Case', sf(() => t.transform, [['none', 'As typed'], ['uppercase', 'UPPERCASE'], ['lowercase', 'lowercase'], ['capitalize', 'Capitalize']], (v) => { t.transform = v; })),
+      row('Underline', cb(() => t.underline, (v) => { t.underline = v; })),
+      row('Auto height', cb(() => e.autoH, (v) => { e.autoH = v; if (!v) e.h = Math.max(e.h, d.boundsOf(e).h); buildInspector(); })),
+      e.autoH ? null : row('Vertical', sf(() => t.valign, [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']], (v) => { t.valign = v; }))));
+    return box;
+  }
+  const csvOf = (e) => e.rows.map(r => e.columns.map(c => { const v = String(r[c.key] ?? ''); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join(',')).join('\n');
+  function parseCsv(txt, cols) {
+    return txt.split('\n').filter(l => l.trim()).map(line => {
+      const cells = []; let cur2 = '', q = false;
+      for (let i = 0; i < line.length; i++) { const ch = line[i]; if (q) { if (ch === '"' && line[i + 1] === '"') { cur2 += '"'; i++; } else if (ch === '"') q = false; else cur2 += ch; } else if (ch === '"') q = true; else if (ch === ',') { cells.push(cur2); cur2 = ''; } else cur2 += ch; }
+      cells.push(cur2);
+      return Object.fromEntries(cols.map((c, i) => [c.key, cells[i] ?? '']));
+    });
+  }
+  function tableProps(e) {
+    const box = h('div');
+    const colsEl = h('div');
+    const drawCols = () => {
+      clear(colsEl);
+      e.columns.forEach((c, i) => colsEl.append(h('div', { class: 'tuple', style: { gridTemplateColumns: '1fr 1.2fr 0.7fr 0.8fr 24px' } },
+        tf(() => c.key, (v) => { c.key = v; }, { placeholder: 'key' }), tf(() => c.title, (v) => { c.title = v; }, { placeholder: 'title' }), tf(() => c.width, (v) => { c.width = v; }, { placeholder: '1*' }),
+        sf(() => c.align, [['left', 'L'], ['center', 'C'], ['right', 'R']], (v) => { c.align = v; }),
+        btn('✕', () => { e.columns.splice(i, 1); d.commit(); buildInspector(); }, 'sm icon danger'))));
+    };
+    drawCols();
+    box.append(section('Table',
+      h('div', { class: 'hint' }, 'Columns: key · title · width (px or 1*) · align'), colsEl,
+      h('div', { class: 'btns' }, btn('+ Column', () => { e.columns.push({ key: 'col' + (e.columns.length + 1), title: 'Column', width: '1*', align: 'left' }); d.commit(); buildInspector(); }, 'sm')),
+      row('Rows from data', tf(() => e.rowsKey, (v) => { e.rowsKey = v.trim(); }, { placeholder: 'data key, e.g. items' })),
+      e.rowsKey ? h('p', { class: 'hint' }, `Rows come from the “${e.rowsKey}” array in the Data tab (objects keyed by column key).`) : row('Rows (CSV)', tf(() => csvOf(e), (v) => { e.rows = parseCsv(v, e.columns); }, { area: true, rows: 5 })),
+      row('Font', sf(() => e.font, fontOptions(), (v) => { e.font = v; })),
+      row('Size', nf(() => e.fontSize, (v) => { e.fontSize = Math.max(6, v); }), cf(() => e.color, (v) => { e.color = v; })),
+      row('Header', cf(() => e.headerFill, (v) => { e.headerFill = v; }), cf(() => e.headerColor, (v) => { e.headerColor = v; })),
+      row('Zebra / line', cf(() => e.zebra || '#ffffff', (v) => { e.zebra = v; }), cf(() => e.border, (v) => { e.border = v; })),
+      row('Padding', nf(() => e.padding, (v) => { e.padding = Math.max(0, v); }))));
+    return box;
+  }
+  function elementInspector(e) {
+    const root = h('div');
+    root.append(section(e.type[0].toUpperCase() + e.type.slice(1),
+      row('Name', tf(() => e.name, (v) => { e.name = v; })),
+      h('div', { class: 'two-col' }, row('X', nf(() => e.x, (v) => { e.x = v; })), row('Y', nf(() => e.y, (v) => { e.y = v; }))),
+      h('div', { class: 'two-col' }, row('W', nf(() => e.w, (v) => { e.w = Math.max(1, v); })), e.type === 'line' || (e.type === 'text' && e.autoH) ? h('span') : row('H', nf(() => e.h, (v) => { e.h = Math.max(1, v); }))),
+      row('Rotate', nf(() => e.rotate || 0, (v) => { e.rotate = v; }, { step: 1 })),
+      row('Opacity', rf(() => e.opacity, (v) => { e.opacity = v; }, { min: 0, max: 1, step: 0.01 })),
+      h('div', { class: 'align-bar' }, [['left', '⇤'], ['hcenter', '↔'], ['right', '⇥'], ['top', '⤒'], ['vcenter', '↕'], ['bottom', '⤓']].map(([k, l]) => h('button', { title: 'Align to page: ' + k, onclick: () => d.align(k) }, l)))));
+    if (e.type === 'text') root.append(textProps(e));
+    else if (e.type === 'table') root.append(tableProps(e));
+    else if (e.type === 'image') {
+      root.append(section('Image',
+        h('div', { class: 'btns' }, btn('Replace image…', async () => { const r = await pickFile('image/png,image/jpeg'); if (r) d.replaceImage(e.id, r.data); }, 'sm')),
+        row('Data field', tf(() => e.src && /^\{\{/.test(e.src) ? e.src : '', (v) => { if (v.trim()) e.src = v.trim(); }, { placeholder: '{{photo}}' })),
+        row('Fit', sf(() => e.fit, [['contain', 'Contain'], ['cover', 'Cover (crop)'], ['fill', 'Stretch']], (v) => { e.fit = v; })),
+        row('Mask', sf(() => (e.clip === 'circle' ? 'circle' : +e.clip > 0 ? 'round' : 'none'), [['none', 'None'], ['circle', 'Circle'], ['round', 'Rounded']], (v) => { e.clip = v === 'circle' ? 'circle' : v === 'round' ? 12 : 0; buildInspector(); })),
+        +e.clip > 0 ? row('Radius', nf(() => +e.clip, (v) => { e.clip = Math.max(1, v); })) : null));
+    } else {
+      if (e.type !== 'line') root.append(section('Fill', paintEditor('Fill', () => e.fill, (v) => { e.fill = v; })));
+      if (e.type === 'rect') root.append(section('Corners', row('Radius', nf(() => e.radius || 0, (v) => { e.radius = Math.max(0, v); }, { min: 0 }))));
+      if (e.type === 'polygon') root.append(section('Shape', row('Sides', nf(() => e.sides, (v) => { e.sides = Math.max(3, Math.min(60, Math.round(v))); }, { min: 3, max: 60 })), row('Star depth', rf(() => e.inner ?? 1, (v) => { e.inner = v; }, { min: 0.2, max: 1, step: 0.01 })), h('p', { class: 'hint' }, '1 = regular polygon; lower = star.')));
+      root.append(section(e.type === 'line' ? 'Line' : 'Stroke', strokeEditor(e)));
+    }
+    root.append(section('Arrange', h('div', { class: 'btns' },
+      btn('Forward', () => d.order('up'), 'sm'), btn('Backward', () => d.order('down'), 'sm'), btn('To front', () => d.order('front'), 'sm'), btn('To back', () => d.order('back'), 'sm'),
+      btn(e.locked ? 'Unlock' : 'Lock', () => { d.updateElement(e.id, (el) => { el.locked = !el.locked; }); d.commit(); buildInspector(); }, 'sm'),
+      btn('Duplicate', () => d.duplicate(), 'sm'), btn('Delete', () => d.deleteElements(), 'sm danger'))));
+    return root;
+  }
+  function pageInspector() {
+    const root = h('div');
+    const presetNames = Object.keys(d.pagePresets);
+    const [pw, ph] = d.pageSize;
+    const match = presetNames.find(n => Math.abs(d.pagePresets[n][0] - pw) < 1 && Math.abs(d.pagePresets[n][1] - ph) < 1) || 'custom';
+    root.append(section('Page',
+      row('Design name', tf(() => d.name, (v) => { d.setProjectName(v); })),
+      row('Size', selectInput(match, [...presetNames.map(n => [n, n]), ['custom', 'Custom…']], (v) => { if (v !== 'custom') { const [w2, h2] = d.pagePresets[v]; d.setPageSize(w2, h2); } })),
+      h('div', { class: 'two-col' }, row('Width', nf(() => d.pageSize[0], (v) => { d.setPageSize(Math.max(50, v), d.pageSize[1]); })), row('Height', nf(() => d.pageSize[1], (v) => { d.setPageSize(d.pageSize[0], Math.max(50, v)); }))),
+      h('div', { class: 'btns' }, btn('Swap orientation', () => d.swapOrientation(), 'sm')),
+      h('p', { class: 'hint' }, 'Units are CSS px (96 per inch). All pages share this size.')));
+    const pg = d.pages[d.pageIndex];
+    root.append(section('Background', paintEditor('Background', () => pg.background, (v) => { d.setPageBackground(v); })));
+    const fl = h('div');
+    const drawFonts = () => { clear(fl); fl.append(h('p', { class: 'hint' }, d.fontFamilies().join(' · '))); };
+    drawFonts();
+    root.append(section('Fonts', fl, h('div', { class: 'btns' }, btn('Add font file (.ttf)…', async () => {
+      const r = await pickFile('.ttf,.otf', 'buffer'); if (!r) return;
+      const fam = prompt('Family name for this font:', r.file.name.replace(/\.[^.]+$/, '').replace(/[-_](Regular|Bold|Italic|Light|Medium).*$/i, ''));
+      if (!fam) return;
+      try { const bytes = new Uint8Array(r.data); const f = d.addFont(fam, bytes); toast(`Added ${fam} (${f.weight}${f.style === 'italic' ? ' italic' : ''})`); drawFonts(); d.touch(); }
+      catch (e) { toast('Font error: ' + e.message, 4000); }
+    }, 'sm')), h('p', { class: 'hint' }, 'Custom fonts are embedded in saved projects and in exported PDFs (as subsets).')));
+    return root;
+  }
+  function multiInspector() {
+    return h('div', null, section(`${d.selection.length} objects selected`,
+      h('div', { class: 'align-bar' }, [['left', 'Left'], ['hcenter', 'Center'], ['right', 'Right']].map(([k, l]) => h('button', { onclick: () => d.align(k) }, l))),
+      h('div', { class: 'align-bar' }, [['top', 'Top'], ['vcenter', 'Middle'], ['bottom', 'Bottom']].map(([k, l]) => h('button', { onclick: () => d.align(k) }, l))),
+      h('div', { class: 'btns' }, btn('Duplicate', () => d.duplicate(), 'sm'), btn('Delete', () => d.deleteElements(), 'sm danger'), btn('To front', () => d.order('front'), 'sm'), btn('To back', () => d.order('back'), 'sm'))));
+  }
+  function dataTab() {
+    const ta = h('textarea', { class: 'json-area', value: JSON.stringify(d.getData(), null, 2), spellcheck: false });
+    const msg = h('div', { class: 'hint' }, 'Valid JSON');
+    ta.oninput = () => { try { d.project.data = JSON.parse(ta.value); msg.textContent = 'Valid JSON'; msg.style.color = ''; d.touch(); } catch (e) { msg.textContent = e.message; msg.style.color = '#dc2626'; } };
+    ta.onchange = () => d.commit();
+    return h('div', null, section('Sample data',
+      h('p', { class: 'hint' }, 'Placeholders like ', h('code', null, '{{name}}'), ' in text, ', h('code', null, '{{photo}}'), ' in images and “rows from data” in tables read from this JSON. It is also saved as the template’s sample data.'), ta, msg));
+  }
+  function exportTab() {
+    const extras = [
+      btn('Template .js', () => download(`${d.slug}.js`, d.toTemplateModule(), 'text/javascript')),
+      btn('Open code in Code tab →', () => studio.go('code', { source: d.toTemplateModule(), label: d.name, data: d.getData() })),
+      btn('SVG template(s)', () => d.toSvgTemplates().forEach((s, i) => setTimeout(() => download(`${d.slug}-${i + 1}.template.svg`, s, 'image/svg+xml'), i * 250))),
+      btn('Project .json', () => download(`${d.slug}.folio.json`, d.toProjectJSON(), 'application/json'))
+    ];
+    return h('div', null, exportPanel({ exporter: d, extras }),
+      h('div', { class: 'p-body' }, h('p', { class: 'hint' }, h('b', null, 'Template .js'), ' = a Folio template module (register it with Folio.registerTemplate). ',
+        h('b', null, 'SVG template'), ' = plain SVG with {{placeholders}} for Folio.fromSVG(svg, data) (tables are baked in).')));
+  }
+  function buildInspector() {
+    fields = [];
+    const body = dom.body; if (!body || !d.project) return;
+    clear(body);
+    if (tab === 'design') {
+      const sel = d.selection;
+      if (sel.length === 1 && d.elementById(sel[0])) body.append(elementInspector(d.elementById(sel[0])));
+      else if (sel.length > 1) body.append(multiInspector());
+      else body.append(pageInspector());
+    } else if (tab === 'data') body.append(dataTab());
+    else body.append(exportTab());
+  }
+
+  // ---- left panel ----
+  const ICON = {
+    rect: '<rect x="4" y="6" width="16" height="12" rx="2"/>', ellipse: '<circle cx="12" cy="12" r="8"/>', line: '<path d="M4 18 20 6"/>',
+    polygon: '<path d="m12 3 2.7 6 6.3.6-4.8 4.3 1.5 6.3L12 17l-5.7 3.2 1.5-6.3L3 9.6 9.3 9z"/>', text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+    image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="1.8"/><path d="m21 16-5-5-8 8"/>', table: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 10h18M3 15h18M9 5v14"/>'
+  };
+  function palette() {
+    const items = [['text', 'Text'], ['rect', 'Box'], ['ellipse', 'Ellipse'], ['line', 'Line'], ['polygon', 'Star'], ['image', 'Image'], ['table', 'Table']];
+    return h('div', { class: 'palette' }, items.map(([t, l]) => h('button', {
+      title: `Add ${l}`,
+      onclick: async () => {
+        if (t === 'image') { const r = await pickFile('image/png,image/jpeg'); if (r) d.addImageFile(r.file); }
+        else if (t === 'polygon') d.addElement('polygon', { inner: 0.5, name: 'Star' });
+        else d.addElement(t);
+      }
+    }, h('span', { html: `<svg viewBox="0 0 24 24">${ICON[t]}</svg>` }), l)));
+  }
+  function drawLayers() {
+    const box = dom.layers; if (!box || !d.project) return;
+    clear(box);
+    const els = d.elements, sel = d.selection;
+    [...els].reverse().forEach((e) => {
+      const row2 = h('div', { class: 'layer' + (sel.includes(e.id) ? ' on' : ''), draggable: 'true' },
+        h('span', { class: 'ty' }, { text: 'T', rect: '▭', ellipse: '◯', line: '╱', polygon: '★', image: '▣', table: '▦' }[e.type]),
+        h('span', { class: 'nm', title: e.name }, e.name),
+        h('button', { class: e.hidden ? '' : 'on', title: 'Show / hide', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.hidden = !el.hidden; }); d.commit(); d.touch(); } }, e.hidden ? '○' : '●'),
+        h('button', { class: e.locked ? 'on' : '', title: 'Lock', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.locked = !el.locked; }); d.commit(); } }, e.locked ? '🔒' : '🔓'));
+      row2.onclick = (ev) => d.select(ev.shiftKey ? (sel.includes(e.id) ? sel.filter(i => i !== e.id) : [...sel, e.id]) : [e.id]);
+      row2.ondragstart = (ev) => ev.dataTransfer.setData('text/plain', e.id);
+      row2.ondragover = (ev) => { ev.preventDefault(); row2.classList.add('drop'); };
+      row2.ondragleave = () => row2.classList.remove('drop');
+      row2.ondrop = (ev) => {
+        ev.preventDefault();
+        const id = ev.dataTransfer.getData('text/plain');
+        if (id === e.id) return;
+        d.reorderElement(id, e.id);
+      };
+      box.append(row2);
+    });
+    if (!els.length) box.append(h('p', { class: 'hint', style: { padding: '0 8px' } }, 'Empty page. Add objects above, or drop an image here.'));
+  }
+  function drawPages() {
+    const box = dom.pages; if (!box || !d.project) return;
+    clear(box);
+    d.pages.forEach((_, i) => box.append(h('button', { class: i === d.pageIndex ? 'on' : '', onclick: () => d.setPageIndex(i) }, i + 1)));
+    box.append(
+      btn('+', () => d.addPage(), 'icon'),
+      btn('Duplicate', () => d.duplicatePage(), 'sm'),
+      btn('Delete', () => d.deletePage(), 'sm danger'));
+  }
+  function savedMap() { try { return JSON.parse(localStorage.getItem('folio-studio-saved') || '{}'); } catch { return {}; } }
+  function projectSection() {
+    const saved = savedMap(), names = Object.keys(saved);
+    return h('div', { class: 'p-body' },
+      row('New from', selectInput('', [['', 'Choose starter…'], ...d.starterNames.map(k => [k, k])], (v) => { if (v && confirm('Replace the current design?')) d.loadStarter(v); })),
+      h('div', { class: 'btns' },
+        btn('Open file…', async () => { const r = await pickFile('.json,application/json', 'text'); if (!r) return; try { d.loadProjectJSON(r.data); } catch (e) { toast('Not a Folio project: ' + e.message, 3500); } }, 'sm'),
+        btn('Save file', () => download(`${d.slug}.folio.json`, d.toProjectJSON(), 'application/json'), 'sm'),
+        btn('Save in browser', () => { try { const m = savedMap(); m[d.name] = JSON.parse(d.toJSON()); localStorage.setItem('folio-studio-saved', JSON.stringify(m)); toast('Saved in this browser'); drawLeftParts(); } catch { toast('Browser storage is full; use Save file', 3500); } }, 'sm')),
+      names.length ? row('Saved', selectInput('', [['', 'Open saved…'], ...names.map(n => [n, n])], (v) => { if (v) d.loadProject(saved[v]); })) : null,
+      names.length ? h('div', { class: 'btns' }, btn('Delete a saved design…', () => { const n = prompt('Delete which saved design?\n' + names.join('\n')); if (n && saved[n]) { delete saved[n]; localStorage.setItem('folio-studio-saved', JSON.stringify(saved)); drawLeftParts(); } }, 'sm')) : null);
+  }
+  function drawLeftParts() { drawPages(); drawLayers(); if (dom.project) { clear(dom.project); dom.project.append(projectSection()); } }
+
+  // ---- mount / unmount ----
+  function updateUndoRedo({ canUndo, canRedo }) {
+    if (dom.undo) { dom.undo.disabled = !canUndo; dom.redo.disabled = !canRedo; }
+  }
+
+  dom.undo = btn('↶ Undo', () => d.undo());
+  dom.redo = btn('↷ Redo', () => d.redo());
+  updateUndoRedo({ canUndo: d.canUndo, canRedo: d.canRedo });
+  topActions.append(dom.undo, dom.redo,
+    btn('Download PDF', () => { try { const b = d.toPDF(); download(`${d.slug}.pdf`, b, 'application/pdf'); toast(`PDF · ${(b.length / 1024).toFixed(0)} KB`); } catch (e) { toast(e.message, 4000); } }, 'primary'));
+  const snapBtn = h('button', { class: d.getSnap() ? 'on' : '', title: 'Snap to page and other objects (hold Alt to bypass)', onclick: () => { d.setSnap(!d.getSnap()); snapBtn.classList.toggle('on', d.getSnap()); } }, 'Snap');
+  stageExtra.append(snapBtn, h('span', { class: 'hint', style: { margin: '0 0 0 6px' } }, 'Drag · resize · rotate · double-click text'));
+
+  dom.layers = h('div', { class: 'layers' });
+  dom.pages = h('div', { class: 'pagelist' });
+  dom.project = h('div');
+  left.append(h('div', { class: 'p-head' }, 'Add'), palette(), h('div', { class: 'p-head' }, 'Layers'), dom.layers, h('div', { class: 'p-head' }, 'Pages'), dom.pages, h('div', { class: 'p-head' }, 'Project'), dom.project);
+  dom.body = h('div');
+  const bar = tabs([['design', 'Design'], ['data', 'Data'], ['export', 'Export']], tab, (id) => { tab = id; buildInspector(); });
+  right.append(bar, dom.body);
+
+  on('change', () => { drawLeftParts(); buildInspector(); });
+  on('selection', () => { drawLayers(); buildInspector(); });
+  on('render', () => syncFields());
+  on('history', updateUndoRedo);
+  on('requestImage', async ({ id }) => { const r = await pickFile('image/png,image/jpeg'); if (r) d.replaceImage(id, r.data); });
+
+  drawLeftParts();
+  buildInspector();
+
+  return () => { for (const [ev, cb] of subs) studio.off(ev, cb); };
+}

@@ -1,7 +1,11 @@
-// Code mode: edit a template module (any library template, or generated from the Designer) and run it live.
-import { h, clear, tabs, btn, debounce, toast, download, section, selectInput } from './ui.js';
+// Code mode: edit a template module (any library template, or generated from
+// the Designer) and run it live.
+// Headless: an instance-bound controller. It owns the source/data/options
+// state and the rendered document; the importer renders the editor and the
+// data panel from the getters below and the 'change' event.
 import { Folio, registry } from './engine.js';
-import { exportPanel } from './exports.js';
+import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
+import { debounce } from './util.js';
 
 const SKELETON = `// A Folio template: export default { title, description, sample, docOptions, render }
 export default {
@@ -23,7 +27,6 @@ export default {
   }
 };
 `;
-const state = { source: null, label: 'skeleton', data: '{}', options: '{}', doc: null, def: null };
 const TEMPLATE_BASE = new URL('../vendor/folio-studio-js/templates/', import.meta.url).href;
 const rewrite = (src) => src.replace(/from\s+['"]\.\/([\w-]+\.js)['"]/g, (m, f) => `from '${TEMPLATE_BASE}${f}'`);
 
@@ -36,60 +39,82 @@ async function importDef(src) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-export const codeMode = {
-  id: 'code', label: 'Code',
-  async enter(ctx, payload) {
-    const { stage } = ctx;
-    ctx.leftWidth(560);
-    const editor = h('textarea', { class: 'code', spellcheck: false });
-    const dataTa = h('textarea', { class: 'json-area', spellcheck: false });
-    const optTa = h('textarea', { class: 'json-area', spellcheck: false, style: { minHeight: '110px' } });
-    const msg = h('div', { class: 'hint' });
-    const names = Folio.templates.map(t => t.name);
-    const sel = selectInput('', [['', 'Load a library template…'], ...names.map(n => [n, n])], async (n) => { if (n) await load({ template: n }); sel.value = ''; });
+export class CodeMode {
+  id = 'code';
+  label = 'Code';
 
-    const parse = (txt, what) => { try { return JSON.parse(txt || '{}'); } catch (e) { throw new Error(`${what} JSON: ${e.message}`); } };
-    const run = async () => {
-      try {
-        const def = await importDef(editor.value); state.def = def;
-        const data = { ...(def.sample || {}), ...parse(dataTa.value, 'Data') }, options = parse(optTa.value, 'Options');
-        const doc = new Folio({ ...(def.docOptions || {}), fontRegistry: registry, ...options });
-        def.render(doc, data, options);
-        state.doc = doc; stage.show(doc); msg.textContent = ''; ctx.status(`${def.title || 'template'} · ${doc.pages.length} page(s) · ran OK`);
-      } catch (e) { stage.error(e); ctx.status('Error — see banner'); }
-    };
-    const rerun = debounce(run, 500);
-    editor.oninput = () => { state.source = editor.value; rerun(); };
-    dataTa.oninput = () => { state.data = dataTa.value; rerun(); }; optTa.oninput = () => { state.options = optTa.value; rerun(); };
-    editor.onkeydown = (e) => {
-      if (e.key === 'Tab') { e.preventDefault(); editor.setRangeText('  ', editor.selectionStart, editor.selectionEnd, 'end'); editor.oninput(); }
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
-    };
-    async function load(p) {
-      if (p.template) {
-        const r = await fetch(`${TEMPLATE_BASE}${p.template}.js`); state.source = await r.text(); state.label = p.template;
-        const def = await importDef(state.source);
-        state.data = JSON.stringify(p.data || def.sample || {}, null, 2); state.options = JSON.stringify(p.theme ? { theme: p.theme } : {}, null, 2);
-      } else { state.source = p.source; state.label = p.label || 'custom'; state.data = JSON.stringify(p.data || {}, null, 2); state.options = '{}'; }
-      editor.value = state.source; dataTa.value = state.data; optTa.value = state.options;
-      await run(); stage.fit();
+  constructor(ctx) {
+    this.stage = ctx.stage;
+    this.events = ctx.events;
+    this.source = null; this.label = 'skeleton'; this.data = '{}'; this.options = '{}';
+    this.doc = null; this.def = null;
+    this.rerun = debounce(() => this.run(), 500);
+  }
+
+  get emit() { return this.events.emit.bind(this.events); }
+
+  async activate(payload) {
+    if (payload?.template || payload?.source) await this.load(payload);
+    else if (this.source) await this.run();
+    else await this.load({ template: 'certificate' });
+    this.stage.fit();
+  }
+  deactivate() {}
+
+  getSource() { return this.source; }
+  getLabel() { return this.label; }
+  getName() { return this.label; }
+  getData() { return this.data; }
+  getOptions() { return this.options; }
+  getTemplates() { return Folio.templates.map(t => t.name); }
+  setSource(src) { this.source = src; this.rerun(); }
+  setData(data) { this.data = typeof data === 'string' ? data : JSON.stringify(data, null, 2); this.rerun(); }
+  setOptions(opts) { this.options = typeof opts === 'string' ? opts : JSON.stringify(opts, null, 2); this.rerun(); }
+  loadSkeleton() { return this.load({ source: SKELETON, label: 'skeleton' }); }
+
+  async load(p) {
+    if (p.template) {
+      const r = await fetch(`${TEMPLATE_BASE}${p.template}.js`);
+      this.source = await r.text();
+      this.label = p.template;
+      const def = await importDef(this.source);
+      this.data = JSON.stringify(p.data || def.sample || {}, null, 2);
+      this.options = JSON.stringify(p.theme ? { theme: p.theme } : {}, null, 2);
+    } else {
+      this.source = p.source; this.label = p.label || 'custom';
+      this.data = JSON.stringify(p.data || {}, null, 2); this.options = '{}';
     }
-    ctx.left.append(h('div', { class: 'editor-wrap' },
-      h('div', { class: 'editor-title' }, h('span', { id: 'codeLabel' }, 'Template module'), h('span', { class: 'grow' }), h('span', { style: { width: '210px' } }, sel),
-        h('button', { onclick: () => load({ source: SKELETON, label: 'skeleton' }) }, 'New'), h('button', { onclick: run, title: 'Ctrl+Enter' }, '▶ Run')),
-      editor));
-    const body = h('div'); let t = 'data';
-    const draw = () => {
-      clear(body);
-      if (t === 'data') body.append(section('Data (merged over `sample`)', dataTa, msg, h('p', { class: 'hint' }, 'Options JSON is passed as the 3rd argument to render, e.g. ', h('code', null, '{ "theme": "emerald" }'), '.'), h('div', { class: 'sub' }, 'Options'), optTa));
-      else body.append(exportPanel({ getDoc: () => state.doc, getName: () => state.def?.title || state.label, getPage: () => stage.page,
-        extras: [btn('Download template .js', () => download(`${state.label}.js`, editor.value, 'text/javascript'))] }));
-    };
-    ctx.right.append(tabs([['data', 'Data'], ['export', 'Export']], 'data', (id) => { t = id; draw(); }), body);
-    draw();
-    if (payload?.template || payload?.source) await load(payload);
-    else if (state.source) { editor.value = state.source; dataTa.value = state.data; optTa.value = state.options; await run(); stage.fit(); }
-    else await load({ template: 'certificate' });
-  },
-  leave() {}
-};
+    await this.run();
+    this.stage.fit();
+  }
+  async loadTemplate(name) { return this.load({ template: name }); }
+  async loadSource(source, label, data) { return this.load({ source, label, data }); }
+
+  async run() {
+    try {
+      const parse = (txt, what) => { try { return JSON.parse(txt || '{}'); } catch (e) { throw new Error(`${what} JSON: ${e.message}`); } };
+      const def = await importDef(this.source);
+      this.def = def;
+      const data = { ...(def.sample || {}), ...parse(this.data, 'Data') };
+      const options = parse(this.options, 'Options');
+      const doc = new Folio({ ...(def.docOptions || {}), fontRegistry: registry, ...options });
+      def.render(doc, data, options);
+      this.doc = doc;
+      this.stage.show(doc);
+      this.emit('status', { text: `${def.title || 'template'} · ${doc.pages.length} page(s) · ran OK` });
+      this.emit('change', { label: this.label });
+    } catch (e) {
+      this.stage.error(e);
+      this.emit('status', { text: 'Error — see banner' });
+    }
+  }
+
+  getDoc() { return this.doc; }
+  getPage() { return this.stage.page; }
+  getTemplateSource() { return this.source; }
+  get slug() { return slugify(this.def?.title || this.label); }
+  toPDF() { return pdfBytes(this.getDoc()); }
+  toSVG(page = this.stage.page, { live = false } = {}) { return svgBytes(this.getDoc(), page, { live }); }
+  toSVGs({ live = false } = {}) { return svgsBytes(this.getDoc(), { live }); }
+  toPNG(page = this.stage.page, scale = 2) { return pngBytes(this.getDoc(), page, scale); }
+}

@@ -2,25 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="0; url=example/">
   <title>Folio Studio</title>
-  <link rel="stylesheet" href="css/studio.css">
-  <!-- The engine resolves to the vendored copy of the @andojoks/folio-studio-js
-       package (vendor/folio-studio-js/), produced by `npm run vendor`. -->
-  <script type="importmap">
-  {
-    "imports": {
-      "@andojoks/folio-studio-js": "./vendor/folio-studio-js/src/index.js",
-      "@andojoks/folio-studio-js/": "./vendor/folio-studio-js/"
-    }
-  }
-  </script>
 </head>
 <body>
-  <div id="studio"></div>
-  <script type="module">
-    import { createStudio } from './js/app.js';
-    await createStudio('#studio');
-  </script>
+  <p>Folio Studio lives in the <a href="example/">example</a>.</p>
 </body>
 </html>

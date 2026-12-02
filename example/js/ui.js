@@ -1,0 +1,140 @@
+// Example UI toolkit: tiny DOM helpers + reusable form widgets. No dependencies.
+// This is the example's own toolkit — the headless core never imports it.
+// Queries are scoped to the document; the example is a single page.
+export const $ = (sel, root = document) => root.querySelector(sel);
+
+export function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked') el.checked = !!v;
+    else if (k === 'html') el.innerHTML = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  return el;
+}
+export const clear = (el) => { el.replaceChildren(); return el; };
+export const debounce = (fn, ms = 120) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+export const clone = (o) => JSON.parse(JSON.stringify(o));
+export const uid = () => Math.random().toString(36).slice(2, 9);
+
+let toastTimer;
+export function toast(msg, ms = 2200) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+export function download(name, data, mime = 'application/octet-stream') {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mime });
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+export const readFile = (file, as = 'dataURL') => new Promise((res, rej) => {
+  const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej;
+  as === 'text' ? r.readAsText(file) : as === 'buffer' ? r.readAsArrayBuffer(file) : r.readAsDataURL(file);
+});
+export const pickFile = (accept, as) => new Promise((res) => {
+  const i = h('input', { type: 'file', accept, onchange: async () => { const f = i.files[0]; res(f ? { file: f, data: await readFile(f, as) } : null); } });
+  i.click();
+});
+
+// ---- layout widgets ----
+export const row = (label, ...ctrls) => h('div', { class: 'row' }, h('label', null, label), ctrls.length > 1 ? h('div', { class: 'inline' }, ctrls) : ctrls[0]);
+export const section = (title, ...body) => h('div', { class: 'p-sec' }, h('div', { class: 'p-head' }, title), h('div', { class: 'p-body' }, body));
+export function tabs(items, initial, onChange) {
+  const bar = h('div', { class: 'tabs' });
+  const draw = (cur) => { clear(bar); items.forEach(([id, label]) => bar.append(h('button', { class: id === cur ? 'on' : '', onclick: () => { draw(id); onChange(id); } }, label))); };
+  draw(initial);
+  return bar;
+}
+export const btn = (label, onclick, cls = '') => h('button', { class: 'btn ' + cls, onclick }, label);
+
+export function textInput(value, onInput, attrs = {}) {
+  return h('input', { type: 'text', value: value ?? '', oninput: (e) => onInput(e.target.value), ...attrs });
+}
+export function numInput(value, onInput, attrs = {}) {
+  return h('input', { type: 'number', step: 'any', value: value ?? 0, oninput: (e) => { if (e.target.value !== '') onInput(parseFloat(e.target.value)); }, ...attrs });
+}
+export function selectInput(value, options, onChange) {
+  const s = h('select', { onchange: (e) => onChange(e.target.value) },
+    options.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: String(v) === String(value) }, l); }));
+  return s;
+}
+export function colorInput(value, onInput) {
+  const v = /^#[0-9a-f]{6}$/i.test(value) ? value : toHex6(value);
+  return h('input', { type: 'color', value: v, oninput: (e) => onInput(e.target.value) });
+}
+export function toHex6(c) {
+  const ctx = document.createElement('canvas').getContext('2d'); ctx.fillStyle = '#000'; ctx.fillStyle = c || '#000';
+  const s = ctx.fillStyle; return /^#[0-9a-f]{6}$/i.test(s) ? s : '#000000';
+}
+
+// ---- data form generator: builds inputs for any JSON-like object, mutating it in place ----
+export function dataForm(obj, onChange) {
+  const root = h('div', { class: 'form' });
+  const fieldFor = (label, val, set, remove) => {
+    if (val === null || (typeof val === 'string' && /photo|image|logo|avatar/i.test(label))) return imageField(label, val, set);
+    if (typeof val === 'string') {
+      const multi = val.length > 64 || val.includes('\n');
+      const el = multi ? h('textarea', { rows: Math.min(6, Math.ceil(val.length / 40)), value: val, oninput: (e) => { set(e.target.value); onChange(); } })
+        : h('input', { type: 'text', value: val, oninput: (e) => { set(e.target.value); onChange(); } });
+      return h('div', { class: 'row' }, h('label', { title: label }, label), el);
+    }
+    if (typeof val === 'number') return row(label, h('input', { type: 'number', step: 'any', value: val, oninput: (e) => { if (e.target.value !== '') { set(parseFloat(e.target.value)); onChange(); } } }));
+    if (typeof val === 'boolean') return row(label, h('input', { type: 'checkbox', checked: val, onchange: (e) => { set(e.target.checked); onChange(); } }));
+    if (Array.isArray(val)) return arrayField(label, val);
+    if (val && typeof val === 'object') return objectField(label, val);
+    return null;
+  };
+  const imageField = (label, val, set) => {
+    const img = h('img', { src: val || '', style: { visibility: val ? 'visible' : 'hidden' } });
+    const wrap = h('div', { class: 'imgfield' }, img,
+      btn('Choose…', async () => { const r = await pickFile('image/png,image/jpeg'); if (r) { set(r.data); img.src = r.data; img.style.visibility = 'visible'; onChange(); } }, 'sm'),
+      btn('Clear', () => { set(null); img.style.visibility = 'hidden'; onChange(); }, 'sm'));
+    return row(label, wrap);
+  };
+  const objectField = (label, o) => {
+    const fs = h('fieldset', { class: 'group' }, h('legend', null, label));
+    for (const k of Object.keys(o)) { const f = fieldFor(k, o[k], (v) => { o[k] = v; }); if (f) fs.append(f); }
+    return fs;
+  };
+  const arrayField = (label, arr) => {
+    const box = h('fieldset', { class: 'group' }, h('legend', null, `${label} (${arr.length})`));
+    const list = h('div');
+    const redraw = () => {
+      clear(list); box.querySelector('legend').textContent = `${label} (${arr.length})`;
+      arr.forEach((item, i) => {
+        const del = btn('✕', (e) => { e.preventDefault(); arr.splice(i, 1); redraw(); onChange(); }, 'sm icon danger');
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const title = Object.values(item).find(v => typeof v === 'string') || `#${i + 1}`;
+          const d = h('details', { class: 'item' }, h('summary', null, h('span', { class: 't' }, title), del));
+          const inn = h('div', { class: 'in' });
+          for (const k of Object.keys(item)) { const f = fieldFor(k, item[k], (v) => { item[k] = v; }); if (f) inn.append(f); }
+          d.append(inn); list.append(d);
+        } else if (Array.isArray(item)) {
+          const cols = item.map((v) => (typeof v === 'number' ? '0.7fr' : '1fr')).join(' ');
+          const t = h('div', { class: 'tuple', style: { gridTemplateColumns: cols + ' 26px' } },
+            item.map((v, j) => h('input', { type: typeof v === 'number' ? 'number' : 'text', step: 'any', value: v,
+              oninput: (e) => { item[j] = typeof v === 'number' ? parseFloat(e.target.value) || 0 : e.target.value; onChange(); } })), del);
+          list.append(t);
+        } else {
+          list.append(h('div', { class: 'tuple', style: { gridTemplateColumns: '1fr 26px' } },
+            h('input', { type: typeof item === 'number' ? 'number' : 'text', value: item, oninput: (e) => { arr[i] = typeof item === 'number' ? parseFloat(e.target.value) || 0 : e.target.value; onChange(); } }), del));
+        }
+      });
+    };
+    redraw();
+    box.append(list, btn('+ Add', () => {
+      const last = arr[arr.length - 1];
+      arr.push(last === undefined ? '' : clone(last)); redraw(); onChange();
+    }, 'sm'));
+    return box;
+  };
+  for (const k of Object.keys(obj)) { const f = fieldFor(k, obj[k], (v) => { obj[k] = v; }); if (f) root.append(f); }
+  return root;
+}

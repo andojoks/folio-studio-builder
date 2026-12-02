@@ -18,4 +18,4 @@ http.createServer((req, res) => {
     if (err) { res.writeHead(404).end('Not found'); return; }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }).end(data);
   });
-}).listen(port, () => console.log(`Folio Studio  →  http://localhost:${port}`));
+}).listen(port, () => console.log(`Folio Studio example  →  http://localhost:${port}/example/`));
