@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="595" height="842" viewBox="0 0 595 842" font-family="Lora">
+  <style>
+    .title { font-family: 'Playfair Display'; font-weight: 700; font-size: 40px; fill: #fff; }
+    .tag   { font-family: Poppins; font-size: 10px; letter-spacing: 4px; fill: #fcd34d; }
+    .item  { font-size: 15px; font-weight: 700; fill: #1f2937; }
+    .desc  { font-size: 11px; fill: #6b7280; line-height: 1.5; }
+    .price { font-family: Poppins; font-size: 14px; font-weight: 700; fill: #b45309; text-anchor: end; }
+  </style>
+  <defs>
+    <linearGradient id="hero" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c2d12"/><stop offset="1" stop-color="#b45309"/></linearGradient>
+    <symbol id="leaf" viewBox="0 0 20 20"><path d="M2 18 C2 8 8 2 18 2 C18 12 12 18 2 18 Z M2 18 L12 8" fill="#16a34a" stroke="#14532d" stroke-width="1"/></symbol>
+  </defs>
+  <rect width="595" height="842" fill="#fffaf0"/>
+  <rect width="595" height="170" fill="url(#hero)"/>
+  <text x="297.5" y="92" text-anchor="middle" class="title">{{restaurant}}</text>
+  <text x="297.5" y="122" text-anchor="middle" class="tag">{{tagline | upper}}</text>
+  <use href="#leaf" x="270" y="136" width="20" height="20"/><use href="#leaf" x="305" y="136" width="20" height="20" transform="translate(630 0) scale(-1 1)"/>
+  {{#each sections}}
+  <text x="48" y="{{y}}" font-family="Cinzel" font-size="18" font-weight="700" fill="#7c2d12" letter-spacing="3">{{title | upper}}</text>
+  <line x1="48" y1="{{ly}}" x2="547" y2="{{ly}}" stroke="#d6b98c" stroke-width="1"/>
+  {{/each}}
+  {{#each items}}
+  <text x="48" y="{{y}}" class="item">{{name}}</text>
+  <text x="547" y="{{y}}" class="price">{{price | currency}}</text>
+  <text x="48" y="{{dy}}" inline-size="400" class="desc">{{desc}}</text>
+  {{/each}}
+  {{#if footer}}<text x="297.5" y="810" text-anchor="middle" font-size="10" fill="#9ca3af" font-style="italic">{{footer}}</text>{{/if}}
+</svg>
