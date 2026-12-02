@@ -40,7 +40,7 @@ export function newElement(type, over = {}) {
 }
 export const newPage = (bg = '#ffffff') => ({ id: uid(), background: solid(bg), elements: [] });
 export function newProject(w = 793.7, h = 1122.5) {
-  return { name: 'Untitled design', width: w, height: h, pages: [newPage()], data: { name: 'Ada Lovelace', title: 'Mathematician' }, fonts: [] };
+  return { name: 'Untitled design', width: w, height: h, pages: [newPage()], data: { name: 'Ada Lovelace', title: 'Mathematician' }, fonts: [], assets: [] };
 }
 
 export function polyPoints(x, y, w, h, n, inner) {

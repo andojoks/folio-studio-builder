@@ -141,8 +141,15 @@ export class Designer {
     else this.loadProject(STARTERS.Certificate());
   }
   loadProject(p) {
+    // Assets are the studio's reusable gallery (logos, photos, signatures).
+    // A project that carries no `assets` field — a template conversion, a
+    // starter — keeps the gallery the user already built; a project that
+    // carries one (a saved file, an autosave, a spec) uses its own.
+    const prevAssets = this.P?.assets;
     this.templateKey = null; // a directly loaded project is not "the template" any more
-    this.P = { fonts: [], data: {}, ...p };
+    this.P = { fonts: [], data: {}, assets: [], ...p };
+    if (!Array.isArray(this.P.assets)) this.P.assets = [];
+    if (p.assets === undefined && prevAssets?.length) this.P.assets = prevAssets;
     this.ensureFonts(this.P);
     this.pageIdx = 0; this.sel = [];
     this.hist = { stack: [], idx: -1 };
@@ -210,8 +217,30 @@ export class Designer {
   fontFamilies() { return fontFamilies(); }
   fontWeights(family) { return fontWeights(family); }
 
+  // ---- assets (the reusable gallery: logos, photos, signatures) --------------
+  /** The project's asset gallery, ensuring a project exists first. */
+  getAssets() {
+    this.ensureProject();
+    if (!Array.isArray(this.P.assets)) this.P.assets = [];
+    return this.P.assets;
+  }
+  addAsset(asset) {
+    const a = this.getAssets();
+    a.push(asset);
+    this.commit(); this.autosaveFn();
+    return asset;
+  }
+  removeAsset(id) {
+    const a = this.getAssets();
+    const i = a.findIndex(x => x.id === id);
+    if (i < 0) return false;
+    a.splice(i, 1);
+    this.commit(); this.autosaveFn();
+    return true;
+  }
+
   // ---- history ----------------------------------------------------------------------------
-  snapshot() { return JSON.stringify({ name: this.P.name, width: this.P.width, height: this.P.height, pages: this.P.pages, data: this.P.data }); }
+  snapshot() { return JSON.stringify({ name: this.P.name, width: this.P.width, height: this.P.height, pages: this.P.pages, data: this.P.data, assets: this.P.assets || [], template: this.P.template, theme: this.P.theme }); }
   commit(initial = false) {
     const s = this.snapshot();
     if (this.hist.stack[this.hist.idx] === s) return;
@@ -226,6 +255,9 @@ export class Designer {
   restore(s) {
     const o = JSON.parse(s);
     this.P.name = o.name; this.P.width = o.width; this.P.height = o.height; this.P.pages = o.pages; this.P.data = o.data;
+    this.P.assets = Array.isArray(o.assets) ? o.assets : [];
+    if (o.template !== undefined) this.P.template = o.template; else delete this.P.template;
+    if (o.theme !== undefined) this.P.theme = o.theme; else delete this.P.theme;
     this.pageIdx = Math.min(this.pageIdx, this.P.pages.length - 1);
     this.sel = this.sel.filter(id => this.elementById(id));
     this.fullRefresh(); this.autosaveFn();

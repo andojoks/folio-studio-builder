@@ -3,8 +3,9 @@
 // headless Designer controller (studio.designer) and its events. Nothing here
 // touches the engine or the core internals — every operation goes through the
 // controller's public API.
-import { h, clear, section, tabs, btn, iconBtn, ic, row, selectInput, toast, download, pickFile, clone, toHex6, dataForm } from './ui.js';
+import { h, clear, section, tabs, btn, iconBtn, ic, row, selectInput, toast, download, pickFile, clone, toHex6, dataForm, galleryPickerEl } from './ui.js';
 import { exportPanel } from './exportUI.js';
+import { assetFormOpts } from './assets.js';
 
 const round = (n, d = 2) => +(+n).toFixed(d);
 const ACCENT = '#4f46e5';
@@ -164,8 +165,15 @@ export function mountDesignerUI(studio, els) {
     if (e.type === 'text') root.append(textProps(e));
     else if (e.type === 'table') root.append(tableProps(e));
     else if (e.type === 'image') {
+      // Replace from a file, or from the gallery (logos, photos, signatures).
+      const aOpts = assetFormOpts(studio);
+      const imgPicker = galleryPickerEl(aOpts.assets, (a) => { d.replaceImage(e.id, a.src); imgPicker.hidden = true; }, aOpts.addAssetUrl, 'image');
+      imgPicker.hidden = true;
       root.append(section('Image',
-        h('div', { class: 'btns' }, btn('Replace image…', async () => { const r = await pickFile('image/png,image/jpeg'); if (r) d.replaceImage(e.id, r.data); }, 'sm')),
+        h('div', { class: 'btns' },
+          btn('Replace image…', async () => { const r = await pickFile('image/png,image/jpeg'); if (r) d.replaceImage(e.id, r.data); }, 'sm'),
+          btn('Gallery…', () => { if (imgPicker.hidden) { imgPicker.refresh(); imgPicker.hidden = false; } else imgPicker.hidden = true; }, 'sm')),
+        imgPicker,
         row('Data field', tf(() => e.src && /^\{\{/.test(e.src) ? e.src : '', (v) => { if (v.trim()) e.src = v.trim(); }, { placeholder: '{{photo}}' })),
         row('Fit', sf(() => e.fit, [['contain', 'Contain'], ['cover', 'Cover (crop)'], ['fill', 'Stretch']], (v) => { e.fit = v; })),
         row('Mask', sf(() => (e.clip === 'circle' ? 'circle' : +e.clip > 0 ? 'round' : 'none'), [['none', 'None'], ['circle', 'Circle'], ['round', 'Rounded']], (v) => { e.clip = v === 'circle' ? 'circle' : v === 'round' ? 12 : 0; buildInspector(); })),
@@ -224,7 +232,7 @@ export function mountDesignerUI(studio, els) {
     // dataForm the Library uses. Edits re-render live; nothing is uploaded.
     return h('div', null, section('Sample data',
       h('p', { class: 'hint' }, 'Placeholders like ', h('code', null, '{{name}}'), ' in text, ', h('code', null, '{{photo}}'), ' in images and “rows from data” in tables read from these fields. They are saved as the template’s sample data.'),
-      dataForm(d.getData(), () => d.touch())));
+      dataForm(d.getData(), () => d.touch(), assetFormOpts(studio))));
   }
   function exportTab() {
     const extras = [
@@ -311,6 +319,24 @@ export function mountDesignerUI(studio, els) {
   }
   function drawLeftParts() { drawPages(); drawLayers(); if (dom.project) { clear(dom.project); dom.project.append(projectSection()); } }
 
+  // ---- gallery modal (double-click an image on the canvas) ----
+  // Offers the gallery picker as well as a file upload, in a centred card.
+  function openGalleryModal(onPick) {
+    const aOpts = assetFormOpts(studio);
+    const back = h('div', { class: 'asset-modal-back' });
+    const close = () => back.remove();
+    const picker = galleryPickerEl(aOpts.assets, (a) => { close(); onPick(a); }, aOpts.addAssetUrl, 'image');
+    const card = h('div', { class: 'asset-modal' },
+      h('div', { class: 'p-head' }, 'Choose an image', h('span', { class: 'grow' }), btn('✕', close, 'sm icon')),
+      h('div', { class: 'btns', style: { padding: '0 10px' } },
+        btn('Upload…', async () => { const r = await pickFile('image/png,image/jpeg'); if (r) { close(); onPick({ src: r.data }); } }, 'sm'),
+        h('span', { class: 'hint', style: { margin: 0 } }, 'Upload a file, or pick from the gallery below.')),
+      picker);
+    back.append(card);
+    back.onclick = (e) => { if (e.target === back) close(); };
+    document.body.append(back);
+  }
+
   // ---- mount / unmount ----
   function updateUndoRedo({ canUndo, canRedo }) {
     if (dom.undo) { dom.undo.disabled = !canUndo; dom.redo.disabled = !canRedo; }
@@ -336,7 +362,7 @@ export function mountDesignerUI(studio, els) {
   on('selection', () => { drawLayers(); buildInspector(); });
   on('render', () => syncFields());
   on('history', updateUndoRedo);
-  on('requestImage', async ({ id }) => { const r = await pickFile('image/png,image/jpeg'); if (r) d.replaceImage(id, r.data); });
+  on('requestImage', ({ id }) => { openGalleryModal((a) => d.replaceImage(id, a.src)); });
 
   drawLeftParts();
   buildInspector();

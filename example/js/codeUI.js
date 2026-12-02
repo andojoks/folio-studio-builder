@@ -2,6 +2,7 @@
 // Driven entirely by the headless CodeMode controller (studio.code).
 import { h, clear, tabs, btn, debounce, toast, download, section, selectInput, jsonDataForm } from './ui.js';
 import { exportPanel } from './exportUI.js';
+import { assetFormOpts } from './assets.js';
 
 export function mountCodeUI(studio, els) {
   const code = studio.code;
@@ -30,7 +31,7 @@ export function mountCodeUI(studio, els) {
     clear(body);
     if (t === 'data') body.append(section('Data (merged over `sample`)',
       // Data as labelled inputs, not raw JSON.
-      jsonDataForm(code.getData(), (obj) => code.setData(obj)),
+      jsonDataForm(code.getData(), (obj) => code.setData(obj), undefined, assetFormOpts(studio)),
       msg,
       h('p', { class: 'hint' }, 'Options JSON is passed as the 3rd argument to render, e.g. ', h('code', null, '{ "theme": "emerald" }'), '.'), h('div', { class: 'sub' }, 'Options'), optTa));
     else body.append(exportPanel({ exporter: code, extras: [btn('Download template .js', () => download(`${code.getLabel()}.js`, code.getTemplateSource(), 'text/javascript'))] }));

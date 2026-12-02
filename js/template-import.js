@@ -66,6 +66,27 @@ export function rebindText(content, data, used) {
   return b || content;
 }
 
+/**
+ * Turn a resolved image href back into a {{binding}} when it equals a data
+ * value. Mirrors rebindText: the rendered <image> carries the resolved data:
+ * URI, and storing that baked string would freeze the image — editing the
+ * data field (logo, photo, signature…) would no longer update it. Returns
+ * the input unchanged when nothing matches.
+ */
+export function rebindImage(href, data, used) {
+  if (!href || typeof href !== 'string') return href;
+  const flat = flattenData(data);
+  let best = null;
+  for (const [path, v] of Object.entries(flat)) {
+    if (String(v ?? '') !== href) continue;
+    const unused = !used || !used.has(path);
+    if (!best || (unused && !best.unused)) best = { path, unused };
+  }
+  if (!best) return href;
+  if (used) used.add(best.path);
+  return `{{${best.path}}}`;
+}
+
 /** Rebind the <text> nodes of an SVG string (live-text export) to {{...}}
  *  placeholders where they match the data. Returns the reserialized SVG. */
 export function rebindSvg(src, data) {
@@ -373,7 +394,11 @@ function convertImage(el, m, ctx) {
   const box = bboxOf([[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => applyPoint(mm, px, py)));
   const fit = a.preserveAspectRatio === 'xMidYMid slice' ? 'cover' : a.preserveAspectRatio === 'none' ? 'fill' : 'contain';
   // clip-path is noted but not converted (designer clip is circle/radius only).
-  return newElement('image', { x: box.x, y: box.y, w: box.w, h: box.h, src: a.href || a['xlink:href'] || null, fit, opacity: opOf(el), rotate });
+  // Keep the {{binding}} when the rendered href is a data value (a logo,
+  // photo or signature set from the gallery): a baked data: URI would never
+  // update when the data field changes.
+  const src = rebindImage(a.href || a['xlink:href'] || null, ctx.data, ctx.used);
+  return newElement('image', { x: box.x, y: box.y, w: box.w, h: box.h, src, fit, opacity: opOf(el), rotate });
 }
 function measureWidth(text, opts, ctx) {
   try {
@@ -524,7 +549,11 @@ export function convertTemplate(name, data = {}, theme) {
     height: r2(doc.pages[0]?.height || 1122.5),
     pages,
     data: clone(fullData),
-    fonts: []
+    fonts: [],
+    // Which template (and theme) this project came from, so the Spec carries
+    // it. Spec::buildDoc ignores the extra keys.
+    template: name,
+    theme: theme ? clone(theme) : undefined
   };
   return { project, stats };
 }

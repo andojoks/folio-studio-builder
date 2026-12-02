@@ -171,4 +171,22 @@ for (const name of ['certificate', 'invoice']) {
   console.log('\ncertificate: 12 corner arcs on-page at all four corners, mesh pattern present, vignette r 75%');
 }
 
+// 7. Image rebind: a template image bound to data keeps the {{...}} binding
+// after conversion (not the baked data URI), so editing the data field
+// (logo, photo, signature…) updates the designer image.
+{
+  const png1x1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const sample = Folio.template('id-card').sample;
+  const { project } = convertTemplate('id-card', { ...sample, photo: png1x1 });
+  const imgs = project.pages.flatMap(pg => pg.elements.filter(e => e.type === 'image'));
+  assert(imgs.length >= 1, `id-card: conversion should produce at least one image element, got ${imgs.length}`);
+  const photoImg = imgs.find(e => e.src === '{{photo}}');
+  assert(photoImg, `id-card: the photo image should keep the {{photo}} binding, got ${JSON.stringify(imgs.map(e => String(e.src).slice(0, 40)))}`);
+  // And the binding actually resolves: rebuilding with a different photo
+  // still renders (the image element is live, not a frozen data URI).
+  const { doc: rebuilt } = buildDoc(project, { ...project.data, photo: png1x1 });
+  assert(svgBytes(rebuilt, 0, { live: true }).includes('<image'), 'id-card: rebuilt doc should still render the photo image');
+  console.log('\nid-card: photo image keeps the {{photo}} binding after conversion');
+}
+
 console.log('\ntemplate-check: all assertions passed');

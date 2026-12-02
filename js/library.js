@@ -2,9 +2,13 @@
 // Headless: an instance-bound controller. It owns the template/data/theme
 // state and the rendered document; the importer renders the gallery, the data
 // form and the theme controls from the getters below and the 'change' event.
+// Custom themes (the user's own named colour sets, per template) are kept in
+// localStorage under folio.customThemes.v1.
 import { Folio, registry } from './engine.js';
 import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
 import { debounce, clone } from './util.js';
+
+const CUSTOM_KEY = 'folio.customThemes.v1';
 
 export class Library {
   id = 'library';
@@ -15,10 +19,57 @@ export class Library {
     this.events = ctx.events;
     this.name = 'certificate';
     this.data = null; this.themeName = null; this.themeOv = {}; this.doc = null;
+    this.customThemes = this._loadCustomThemes();
     this.refresh = debounce(() => this.refreshNow(), 90);
   }
 
   get emit() { return this.events.emit.bind(this.events); }
+
+  // ---- custom themes (named colour sets the user defines, per template) ----
+  _loadCustomThemes() {
+    try {
+      if (typeof localStorage === 'undefined') return {};
+      return JSON.parse(localStorage.getItem(CUSTOM_KEY) || '{}') || {};
+    } catch { return {}; }
+  }
+  _persistCustomThemes() {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(CUSTOM_KEY, JSON.stringify(this.customThemes)); } catch { /* quota */ }
+  }
+  /** Custom themes saved for the current template: { name: themeObject }. */
+  getCustomThemes() { return { ...(this.customThemes?.[this.name] || {}) }; }
+  isCustomTheme(name) { return !!(this.customThemes?.[this.name]?.[name]); }
+  /** Resolve a theme name to its object: a custom theme first, then a preset. */
+  themeObject(templateName, themeName) {
+    const custom = this.customThemes?.[templateName]?.[themeName];
+    if (custom) return clone(custom);
+    const t = Folio.template(templateName);
+    return t.themes?.[themeName] ? clone(t.themes[themeName]) : undefined;
+  }
+  /** The current merged theme (base preset/custom + overrides), or undefined. */
+  getTheme() {
+    if (!this.themeName) return undefined;
+    const base = this.themeObject(this.name, this.themeName);
+    return base ? { ...base, ...this.themeOv } : undefined;
+  }
+  /** Save the given theme object under `name` for the current template.
+   *  Returns false when the name collides with a preset (a custom theme
+   *  would shadow it). */
+  saveCustomTheme(name, themeObj) {
+    const t = Folio.template(this.name);
+    if (t.themes && Object.prototype.hasOwnProperty.call(t.themes, name)) return false;
+    if (!themeObj || typeof themeObj !== 'object') return false;
+    (this.customThemes[this.name] ||= {})[name] = clone(themeObj);
+    this._persistCustomThemes();
+    return true;
+  }
+  deleteCustomTheme(name) {
+    if (!this.customThemes?.[this.name]?.[name]) return false;
+    delete this.customThemes[this.name][name];
+    if (this.themeName === name) { this.themeName = Object.keys(Folio.template(this.name).themes || {})[0] || null; this.themeOv = {}; }
+    this._persistCustomThemes();
+    this.refreshNow();
+    return true;
+  }
 
   activate(payload) {
     if (!this.data) this.load(this.name);
@@ -52,25 +103,36 @@ export class Library {
   resetData() { this.load(this.name); this.refreshNow(); }
   getThemeName() { return this.themeName; }
   getThemeOverrides() { return { ...this.themeOv }; }
-  setTheme(name) { this.themeName = name; this.themeOv = {}; this.refreshNow(); }
-  setThemeOverride(key, value) { this.themeOv[key] = value; this.refresh(); }
+  /** Accept a preset or a custom theme name; an unknown name is ignored. */
+  setTheme(name) {
+    if (!this.themeObject(this.name, name)) return;
+    this.themeName = name; this.themeOv = {}; this.refreshNow();
+  }
+  setThemeOverride(key, value) {
+    if (this.isCustomTheme(this.themeName)) {
+      // A custom theme is the user's own: the edit goes into the stored
+      // theme itself (and is persisted), not into a transient override.
+      this.customThemes[this.name][this.themeName][key] = value;
+      this._persistCustomThemes();
+    } else {
+      this.themeOv[key] = value;
+    }
+    this.refresh();
+  }
   resetTheme() { this.themeOv = {}; this.refreshNow(); }
 
   /** The current template as a payload other modes understand:
-   *  { template, data, theme } with the theme merged (preset + overrides). */
+   *  { template, data, theme } with the theme merged (preset/custom + overrides). */
   getTemplateContext() {
     if (!this.data) this.load(this.name);
-    const t = Folio.template(this.name);
-    const theme = this.themeName && t.themes
-      ? { ...t.themes[this.themeName], ...this.themeOv }
-      : undefined;
-    return { template: this.name, data: clone(this.data), theme };
+    return { template: this.name, data: clone(this.data), theme: this.getTheme() };
   }
 
   build(name = this.name, data = this.data, themeName = this.themeName, ov = this.themeOv) {
     const t = Folio.template(name);
     const opts = { fontRegistry: registry };
-    if (themeName && t.themes) opts.theme = { ...t.themes[themeName], ...ov };
+    const base = themeName ? this.themeObject(name, themeName) : undefined;
+    if (base) opts.theme = { ...base, ...ov };
     return Folio.fromTemplate(name, clone(data), opts);
   }
   /** SVG string of a template's first page, for gallery thumbnails. */

@@ -98,8 +98,43 @@ export function toHex6(c) {
   const s = ctx.fillStyle; return /^#[0-9a-f]{6}$/i.test(s) ? s : '#000000';
 }
 
+/** A gallery picker panel: a list of assets (thumbnail + name + kind) plus an
+ *  "Add by URL" row. `assetsFn` returns the current assets (a function, so
+ *  the list is always fresh); `onPick(asset)` runs when one is chosen;
+ *  `addAssetUrl(url, label)` ingests a URL into the gallery (optional).
+ *  Returns the picker element, with a .refresh() method to rebuild it. */
+export function galleryPickerEl(assetsFn, onPick, addAssetUrl, label = '') {
+  const picker = h('div', { class: 'gallery-picker' });
+  const draw = () => {
+    clear(picker);
+    const list = (typeof assetsFn === 'function' ? assetsFn() : assetsFn) || [];
+    if (!list.length) picker.append(h('p', { class: 'hint' }, 'No assets yet — add one in the Library › Assets tab, or paste a URL below.'));
+    for (const a of list) {
+      picker.append(h('button', { class: 'picker-row', onclick: () => onPick(a) },
+        h('img', { src: a.src, alt: '' }), h('span', { class: 't' }, a.name), h('span', { class: 'kind' }, a.kind), h('span', { class: 'dims' }, `${a.w}×${a.h}`)));
+    }
+    if (addAssetUrl) {
+      const url = h('input', { type: 'text', placeholder: 'https://…/logo.png' });
+      const add = btn('Add by URL', async () => {
+        const u = url.value.trim(); if (!u) return;
+        add.disabled = true;
+        try { const asset = await addAssetUrl(u, label); onPick(asset); }
+        catch (e) { toast(e.message, 4000); }
+        add.disabled = false;
+      }, 'sm');
+      picker.append(h('div', { class: 'picker-url' }, url, add));
+    }
+  };
+  picker.refresh = draw;
+  draw();
+  return picker;
+}
+
 // ---- data form generator: builds inputs for any JSON-like object, mutating it in place ----
-export function dataForm(obj, onChange) {
+// opts.assets: () => asset[] (or an asset array) — the gallery an image field
+// can pick from. opts.addAssetUrl: async (url, label) => asset — ingests a URL
+// into the gallery and returns the new asset. Both come from assetFormOpts().
+export function dataForm(obj, onChange, opts = {}) {
   const root = h('div', { class: 'form' });
   const fieldFor = (label, val, set, remove) => {
     if (val === null || (typeof val === 'string' && /photo|image|logo|avatar/i.test(label))) return imageField(label, val, set);
@@ -117,9 +152,17 @@ export function dataForm(obj, onChange) {
   };
   const imageField = (label, val, set) => {
     const img = h('img', { src: val || '', style: { visibility: val ? 'visible' : 'hidden' } });
-    const wrap = h('div', { class: 'imgfield' }, img,
+    const buttons = h('div', { class: 'imgfield' }, img,
       btn('Choose…', async () => { const r = await pickFile('image/png,image/jpeg'); if (r) { set(r.data); img.src = r.data; img.style.visibility = 'visible'; onChange(); } }, 'sm'),
       btn('Clear', () => { set(null); img.style.visibility = 'hidden'; onChange(); }, 'sm'));
+    const wrap = h('div', { class: 'imgfield-wrap' }, buttons);
+    // Gallery picker: pick an asset from the gallery, or add one by URL.
+    if (opts.assets) {
+      const picker = galleryPickerEl(opts.assets, (a) => { set(a.src); img.src = a.src; img.style.visibility = 'visible'; picker.hidden = true; onChange(); }, opts.addAssetUrl, label);
+      picker.hidden = true;
+      buttons.append(btn('Gallery…', () => { if (picker.hidden) { picker.refresh(); picker.hidden = false; } else picker.hidden = true; }, 'sm'));
+      wrap.append(picker);
+    }
     return row(label, wrap);
   };
   const objectField = (label, o) => {
@@ -168,13 +211,13 @@ export function dataForm(obj, onChange) {
 // labelled inputs, not a raw JSON textarea). `setData` receives the mutated
 // object (the mode controllers accept an object and stringify it). An
 // "add field" row lets the user grow an empty or sparse data object.
-export function jsonDataForm(jsonStr, setData, onChange) {
+export function jsonDataForm(jsonStr, setData, onChange, opts = {}) {
   const box = h('div');
   let obj = {};
   try { const p = JSON.parse(jsonStr || '{}'); if (p && typeof p === 'object' && !Array.isArray(p)) obj = p; } catch { obj = {}; }
   const render = () => {
     clear(box);
-    box.append(dataForm(obj, () => { setData(obj); onChange && onChange(); }));
+    box.append(dataForm(obj, () => { setData(obj); onChange && onChange(); }, opts));
     const key = h('input', { type: 'text', placeholder: 'new field name…' });
     const add = btn('Add field', () => {
       const k = key.value.trim();

@@ -2,6 +2,7 @@
 // Driven entirely by the headless SvgMode controller (studio.svg).
 import { h, clear, tabs, btn, debounce, toast, download, pickFile, section, jsonDataForm } from './ui.js';
 import { exportPanel } from './exportUI.js';
+import { assetFormOpts } from './assets.js';
 
 export function mountSvgUI(studio, els) {
   const svg = studio.svg;
@@ -27,7 +28,7 @@ export function mountSvgUI(studio, els) {
     if (t === 'data') body.append(section('Template data',
       h('p', { class: 'hint' }, 'Bound into the SVG before conversion: ', h('code', null, '{{name}}'), ' ', h('code', null, '{{price | currency}}'), ' ', h('code', null, '{{#each items}}…{{/each}}'), ' ', h('code', null, '{{#if x}}…{{/if}}'), '.'),
       // Data as labelled inputs, not raw JSON.
-      jsonDataForm(svg.getData(), (obj) => svg.setData(obj)),
+      jsonDataForm(svg.getData(), (obj) => svg.setData(obj), undefined, assetFormOpts(studio)),
       h('p', { class: 'hint' }, 'Text wraps with SVG 2 ', h('code', null, 'inline-size'), ' + CSS ', h('code', null, 'text-align'), ' / ', h('code', null, 'line-height'), '. Fonts: Lora, Poppins, Playfair Display, Cinzel, Great Vibes, Pinyon Script (or add your own in Designer › Fonts).')));
     else body.append(exportPanel({ exporter: svg, extras: [btn('Download SVG source', () => download(`${svg.getName()}.template.svg`, svg.getSvgSource(), 'image/svg+xml'))] }));
   };
