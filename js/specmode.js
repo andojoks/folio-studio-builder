@@ -35,6 +35,9 @@ export class SpecMode {
 
   currentSpec() {
     try {
+      // Make sure the Designer has a project before reading it, so the Spec
+      // tab shows the real project (not a blank one) on its first open.
+      if (this.designer) this.designer.ensureProject?.();
       const project = this.designer?.project || newProject();
       return JSON.stringify(project, null, 2);
     } catch {

@@ -43,10 +43,10 @@ export class Designer {
     this.P = null; this.pageIdx = 0; this.sel = []; this.doc = null; this.measured = {};
     this.snapOn = true; this.clip = null;
     this.hist = { stack: [], idx: -1 }; this.session = null; this.guides = []; this.marquee = null;
-    this.raf = 0; this.editing = null; this.activated = false; this.templateKey = null;
+    this.raf = 0; this.editing = null; this.activated = false; this.templateKey = null; this.lastTemplateKey = null;
     this.autosaveFn = debounce(() => {
       if (!this.options.autosave || !this.P) return;
-      try { localStorage.setItem(this.options.storageKey || 'folio-studio-project', JSON.stringify({ ...JSON.parse(this.snapshot()), fonts: this.P.fonts })); } catch { /* quota */ }
+      try { localStorage.setItem(this.options.storageKey || 'folio-studio-project', JSON.stringify({ ...JSON.parse(this.snapshot()), fonts: this.P.fonts, templateKey: this.templateKey, lastTemplateKey: this.lastTemplateKey })); } catch { /* quota */ }
     }, 600);
     this._onKey = (ev) => this.onKey(ev);
     this._onPaste = (ev) => this.onPaste(ev);
@@ -85,17 +85,17 @@ export class Designer {
   activate(payload) {
     if (payload?.template) {
       const key = templateKey(payload.template, payload.theme);
-      if (payload.force || key !== this.templateKey) this.loadTemplate(payload.template, payload.data, payload.theme);
-      else if (payload.data !== undefined) this.setData(clone(payload.data)); // same template: sync data only, keep the user's edits
-    } else if (!this.P) {
-      let saved = null;
-      if (this.options.autosave) {
-        try { saved = JSON.parse(localStorage.getItem(this.options.storageKey || 'folio-studio-project') || 'null'); } catch { /* ignore */ }
-      }
-      if (this.options.project) this.loadProject(this.options.project);
-      else if (saved?.pages?.length) this.loadProject(saved);
-      else if (this.options.starter && STARTERS[this.options.starter]) this.loadProject(STARTERS[this.options.starter]());
-      else this.loadProject(STARTERS.Certificate());
+      // Reload only when the template context actually changed (or force): the
+      // nav re-passes the Library's current template on every re-entry, and
+      // reloading then would clobber a directly loaded project (a saved
+      // project, or a spec applied from the Spec tab). lastTemplateKey
+      // remembers the context the Designer last saw; templateKey records
+      // whether the Designer is currently showing a template at all.
+      if (payload.force || key !== this.lastTemplateKey) this.loadTemplate(payload.template, payload.data, payload.theme);
+      else if (this.templateKey && payload.data !== undefined) this.setData(clone(payload.data)); // same template: sync data only, keep the user's edits
+      this.lastTemplateKey = key;
+    } else {
+      this.ensureProject();
     }
     if (payload?.starter && STARTERS[payload.starter]) this.loadProject(STARTERS[payload.starter]());
     this.events.on('zoom', this._onZoom);
@@ -120,6 +120,26 @@ export class Designer {
   }
 
   // ---- project -----------------------------------------------------------------------
+  /** Load the initial project (options.project, autosaved project, starter, or the certificate) if the Designer has none yet. */
+  ensureProject() {
+    if (this.P) return;
+    let saved = null;
+    if (this.options.autosave) {
+      try { saved = JSON.parse(localStorage.getItem(this.options.storageKey || 'folio-studio-project') || 'null'); } catch { /* ignore */ }
+    }
+    if (this.options.project) this.loadProject(this.options.project);
+    else if (saved?.pages?.length) {
+      // Strip the autosave bookkeeping (templateKey/lastTemplateKey) so it
+      // never lands in the project/spec; restore it on the Designer so a
+      // restored project is not clobbered by the nav's template re-pass.
+      const { templateKey: savedKey, lastTemplateKey: savedLast, ...project } = saved;
+      this.loadProject(project);
+      this.templateKey = savedKey || null;
+      this.lastTemplateKey = savedLast || null;
+    }
+    else if (this.options.starter && STARTERS[this.options.starter]) this.loadProject(STARTERS[this.options.starter]());
+    else this.loadProject(STARTERS.Certificate());
+  }
   loadProject(p) {
     this.templateKey = null; // a directly loaded project is not "the template" any more
     this.P = { fonts: [], data: {}, ...p };
@@ -136,6 +156,7 @@ export class Designer {
   loadTemplate(name, data, theme) {
     this.loadProject(projectFromTemplate(name, data, theme));
     this.templateKey = templateKey(name, theme);
+    this.lastTemplateKey = this.templateKey;
   }
   getProject() { return this.P; }
   toJSON() { return JSON.stringify({ ...JSON.parse(this.snapshot()), fonts: this.P.fonts }); }

@@ -87,4 +87,28 @@ spec.applyToDesigner();
 assert(s.loaded && s.loaded.data.recipient === 'Test Person', 'applyToDesigner should load the spec project into the Designer');
 assert.throws(() => { spec.setSource('{ bad'); spec.applyToDesigner(); }, /JSON/, 'applyToDesigner should throw on invalid JSON');
 
+// 6. First open: when the Designer has no project yet, the Spec tab makes
+// the Designer load its initial project instead of showing a blank one.
+{
+  const shown = [], errors = [], emitted = [];
+  const stage = { page: 0, show(doc) { shown.push(doc); }, error(e) { errors.push(e); }, fit() {} };
+  const events = { emit(ev, payload) { emitted.push([ev, payload]); } };
+  let project = null;
+  const designer = {
+    get project() { return project; },
+    ensureProject() { if (!project) project = convertTemplate('letter', {}).project; },
+    toProjectJSON() { return JSON.stringify(project, null, 2); },
+    loadProject(p) { project = p; },
+  };
+  const lazy = new SpecMode({ stage, events, designer });
+  lazy.activate();
+  assert(project, 'activate should make the Designer load a project');
+  assert(!lazy.getSource().includes('Untitled design'), 'first-open spec should be the real project, not a blank one');
+  assert(lazy.getSource().includes('letter') || lazy.getSource().includes('Letter'), 'first-open spec should be the letter project');
+  assert.equal(errors.length, 0, 'first-open activate should not error');
+}
+
+// 7. The spec never carries the Designer's autosave bookkeeping.
+assert(!spec.getSource().includes('templateKey') && !spec.getSource().includes('lastTemplateKey'), 'spec should not contain templateKey/lastTemplateKey bookkeeping');
+
 console.log('spec-check: all assertions passed');
