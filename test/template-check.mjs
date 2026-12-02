@@ -7,9 +7,11 @@
 import assert from 'node:assert/strict';
 import { Folio, parseXML } from '../vendor/folio-studio-js/src/index.js';
 import { convertTemplate, rebindSvg } from '../js/template-import.js';
-import { buildDoc } from '../js/model.js';
+import { buildDoc, newElement } from '../js/model.js';
 import { svgBytes } from '../js/export.js';
 import { registry } from '../js/engine.js';
+import { BUILTIN_ELEMENTS, ELEMENT_CATEGORIES, matchElement, filterElements, groupElements } from '../js/elements.js';
+import { Designer } from '../js/designer.js';
 
 const TEMPLATES = ['certificate', 'letter', 'report-card', 'transcript', 'invoice', 'id-card'];
 
@@ -187,6 +189,103 @@ for (const name of ['certificate', 'invoice']) {
   const { doc: rebuilt } = buildDoc(project, { ...project.data, photo: png1x1 });
   assert(svgBytes(rebuilt, 0, { live: true }).includes('<image'), 'id-card: rebuilt doc should still render the photo image');
   console.log('\nid-card: photo image keeps the {{photo}} binding after conversion');
+}
+
+// 8. Element registry (js/elements.js + the Designer registry API): the
+// palette catalogue. Node-only — the Designer is instantiated with a stub
+// context (its registry methods never touch the DOM); compound factories are
+// exercised with a stub designer that records addElement/updateElement.
+{
+  // Built-ins: ~40 defs, grouped into the documented categories.
+  assert(BUILTIN_ELEMENTS.length >= 35, `elements: expected at least 35 built-in defs, got ${BUILTIN_ELEMENTS.length}`);
+  const cats = [...new Set(BUILTIN_ELEMENTS.map(d => d.category))];
+  assert.deepEqual(cats, ELEMENT_CATEGORIES, `elements: categories should be ${JSON.stringify(ELEMENT_CATEGORIES)}, got ${JSON.stringify(cats)}`);
+  const ids = new Set();
+  for (const def of BUILTIN_ELEMENTS) {
+    assert(def.id && typeof def.id === 'string', `elements: def needs a string id, got ${JSON.stringify(def)}`);
+    assert(!ids.has(def.id), `elements: duplicate def id ${def.id}`);
+    ids.add(def.id);
+    assert(def.label && def.category && def.icon, `elements: ${def.id} needs label, category and icon`);
+    assert(def.type || typeof def.create === 'function', `elements: ${def.id} needs a type or a create factory`);
+    if (def.type) assert(['rect', 'ellipse', 'line', 'polygon', 'path', 'text', 'image', 'table'].includes(def.type),
+      `elements: ${def.id} has unknown built-in type ${def.type}`);
+  }
+  // groupElements preserves first-seen category order; every category is non-empty.
+  const groups = groupElements(BUILTIN_ELEMENTS);
+  assert.deepEqual(groups.map(([c]) => c), ELEMENT_CATEGORIES, 'elements: groupElements should order categories as ELEMENT_CATEGORIES');
+  assert(groups.every(([, items]) => items.length > 0), 'elements: every category should have at least one item');
+
+  // Search: label + keywords + category, case-insensitive substring.
+  const heading = BUILTIN_ELEMENTS.find(d => d.id === 'heading');
+  assert(matchElement(heading, ''), 'elements: empty query should match');
+  assert(matchElement(heading, 'TITLE'), 'elements: search should match keywords case-insensitively');
+  assert(matchElement(heading, 'text'), 'elements: search should match the category');
+  const circleHits = filterElements(BUILTIN_ELEMENTS, 'circle').map(d => d.id);
+  for (const id of ['circle', 'photo', 'avatar']) assert(circleHits.includes(id), `elements: searching "circle" should find ${id}, got ${JSON.stringify(circleHits)}`);
+  assert(!circleHits.includes('oval'), 'elements: searching "circle" should not find the Oval');
+  assert.deepEqual(filterElements(BUILTIN_ELEMENTS, 'media').map(d => d.id), ['image', 'photo', 'logo', 'avatar'],
+    'elements: searching "media" should return exactly the Media defs');
+  assert.deepEqual(filterElements(BUILTIN_ELEMENTS, 'zzz-no-such-thing'), [], 'elements: a query with no match should return an empty list');
+
+  // Registry API on the Designer (stub context — registry methods are DOM-free).
+  const stubEvents = { on() {}, off() {}, emit() {} };
+  const d = new Designer({ stage: {}, events: stubEvents, options: {} });
+  assert.equal(d.listElements().length, BUILTIN_ELEMENTS.length, 'elements: listElements() should return the built-in defs');
+  assert.equal(d.getElementDef('heading'), heading, 'elements: getElementDef should return the def by id');
+  assert.equal(d.getElementDef('no-such-def'), null, 'elements: getElementDef should return null for an unknown id');
+  const custom = { id: 'test-widget', type: 'rect', label: 'Test widget', category: 'Test', icon: 'square', keywords: 'test example', defaults: { w: 100, h: 50 } };
+  d.registerElement(custom);
+  assert(d.listElements().some(x => x.id === 'test-widget'), 'elements: a registered custom def should appear in listElements()');
+  assert(filterElements(d.listElements(), 'test-widget').some(x => x.id === 'test-widget'),
+    'elements: a registered custom def should appear in search');
+  assert(d.listElements()[d.listElements().length - 1].id === 'test-widget',
+    'elements: listElements() should keep registration order (custom defs last)');
+  assert.equal(d.unregisterElement('test-widget'), true, 'elements: unregisterElement should return true when it removes a def');
+  assert(!d.listElements().some(x => x.id === 'test-widget'), 'elements: an unregistered def should leave listElements()');
+  assert.equal(d.unregisterElement('test-widget'), false, 'elements: unregisterElement should return false for an unknown id');
+
+  // A simple def produces a valid element via newElement (correct type and
+  // defaults — and the nested text object merges instead of replacing, so
+  // the font from the type defaults survives a partial text override).
+  const el = newElement(heading.type, { name: heading.label, ...heading.defaults });
+  assert.equal(el.type, 'text', 'elements: Heading should create a text element');
+  assert.equal(el.name, 'Heading', 'elements: the element name should be the def label');
+  assert.equal(el.text.content, 'Heading', 'elements: Heading text should be "Heading"');
+  assert.equal(el.text.size, 36, 'elements: Heading size should be 36');
+  assert.equal(el.text.weight, 700, 'elements: Heading weight should be 700');
+  assert.equal(el.text.font, 'Poppins', 'elements: Heading should keep the default font (text merge, not replace)');
+  const star = newElement('polygon', { name: 'Star', ...(BUILTIN_ELEMENTS.find(x => x.id === 'star').defaults) });
+  assert.equal(star.type, 'polygon', 'elements: Star should create a polygon element');
+  assert.equal(star.sides, 5, 'elements: Star should have 5 sides');
+  assert.equal(star.inner, 0.5, 'elements: Star should have inner 0.5');
+
+  // A compound factory def returns multiple elements, repositioned relative
+  // to the first part. The stub records addElement/updateElement calls.
+  const card = BUILTIN_ELEMENTS.find(x => x.id === 'card');
+  let n = 0;
+  const made = [];
+  const stubDesigner = {
+    addElement(type, over) {
+      const e = { id: 'stub-' + (++n), type, x: 80, y: 80, w: over.w ?? 100, h: over.h ?? 40, ...over };
+      made.push(e);
+      return e;
+    },
+    updateElement(id, patch) {
+      const e = made.find(x => x.id === id);
+      if (e) Object.assign(e, patch);
+    }
+  };
+  const parts = card.create(stubDesigner);
+  assert.equal(parts.length, 3, `elements: the Card factory should return 3 parts, got ${parts.length}`);
+  assert(parts.every(p => p.id), 'elements: Card parts should have ids');
+  assert.equal(parts[0].type, 'rect', 'elements: Card part 1 should be the background rect');
+  assert.equal(parts[1].type, 'text', 'elements: Card part 2 should be the title text');
+  assert.equal(parts[2].type, 'text', 'elements: Card part 3 should be the body text');
+  assert.equal(parts[1].x, parts[0].x + 30, 'elements: Card title should sit 30px right of the card');
+  assert.equal(parts[1].y, parts[0].y + 24, 'elements: Card title should sit 24px below the card top');
+  assert.equal(parts[2].x, parts[0].x + 30, 'elements: Card body should sit 30px right of the card');
+  assert.equal(parts[2].y, parts[0].y + 68, 'elements: Card body should sit 68px below the card top');
+  console.log(`\nelements: ${BUILTIN_ELEMENTS.length} built-in defs in ${ELEMENT_CATEGORIES.length} categories, search + registry + factories verified`);
 }
 
 console.log('\ntemplate-check: all assertions passed');

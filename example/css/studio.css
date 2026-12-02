@@ -120,6 +120,32 @@ button { cursor: pointer; }
 .rail .tabs button .ic svg { width: 21px; height: 21px; }
 .rail .tabs button:hover { color: #fff; background: var(--dark-2); }
 .rail .tabs button.on { background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(79, 70, 229, .45); }
+/* ---- rail tooltips (desktop only) ----
+ * The rail shows icons only; the label appears as a styled tooltip on
+ * hover / keyboard focus (the button carries data-tip; no native title, or
+ * the browser would show a second tooltip). The rail's overflow must be
+ * visible or the tooltip — which sits to the right of the button, over the
+ * left panel — is clipped. The mobile bottom nav keeps its visible labels
+ * and has no tooltip (it is built separately, not via tabs()). */
+@media (min-width: 901px) {
+  .rail { overflow: visible; }
+  .rail .tabs button { position: relative; padding: 10px 2px; }
+  .rail .tabs button .tab-label { display: none; }
+  .rail .tabs button::after {
+    content: attr(data-tip);
+    position: absolute; left: calc(100% + 12px); top: 50%;
+    transform: translateY(-50%);
+    background: #101828; color: #fff;
+    font-size: 12px; font-weight: 600; line-height: 1;
+    padding: 8px 11px; border-radius: 8px; white-space: nowrap;
+    box-shadow: var(--shadow-md);
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity .12s ease, visibility .12s;
+    z-index: 70;
+  }
+  .rail .tabs button:hover::after,
+  .rail .tabs button:focus-visible::after { opacity: 1; visibility: visible; }
+}
 
 /* ---- stage ---- */
 .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -233,6 +259,25 @@ details.item summary .t { flex: 1; overflow: hidden; text-overflow: ellipsis; wh
 .palette button { display: grid; place-items: center; gap: 4px; padding: 10px 2px 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-md); font-size: 11px; color: var(--muted); font-weight: 600; }
 .palette button:hover { background: var(--accent-soft); color: var(--accent); border-color: #c8c4f7; }
 .palette button .ic svg { width: 21px; height: 21px; }
+/* ---- Elements tab (search + grouped palette) ---- */
+.elements { padding: 12px 0 16px; }
+.element-search {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 14px 12px; padding: 0 6px 0 12px;
+  background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 999px;
+}
+.element-search .ic { color: var(--muted); flex: none; }
+.element-search .ic svg { width: 16px; height: 16px; }
+.element-search input { border: 0; background: none; padding: 9px 0; box-shadow: none; }
+.element-search input:focus { box-shadow: none; }
+.element-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.palette-cat {
+  padding: 12px 16px 6px;
+  font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted);
+}
+.palette-cat:not(:first-child) { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 14px; }
+.elements .palette { padding: 0 14px 6px; }
 .layers { padding: 0 10px 10px; }
 .layer { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--r-sm); border: 1px solid transparent; cursor: default; user-select: none; }
 .layer:hover { background: var(--panel-2); }

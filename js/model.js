@@ -36,7 +36,12 @@ const DEFAULTS = {
 };
 const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', polygon: 'Polygon', path: 'Path', text: 'Text', image: 'Image', table: 'Table' };
 export function newElement(type, over = {}) {
-  return { id: uid(), type, name: NAMES[type], x: 80, y: 80, rotate: 0, opacity: 1, locked: false, hidden: false, ...DEFAULTS[type](), ...over };
+  const base = DEFAULTS[type]();
+  // Merge a nested `text` override instead of replacing the whole text
+  // object, so callers can pass just { content, size } and keep the rest
+  // (font, align, line height…). A full text object merges identically.
+  const text = base.text && over.text ? { ...base.text, ...over.text } : undefined;
+  return { id: uid(), type, name: NAMES[type], x: 80, y: 80, rotate: 0, opacity: 1, locked: false, hidden: false, ...base, ...over, ...(text ? { text } : {}) };
 }
 export const newPage = (bg = '#ffffff') => ({ id: uid(), background: solid(bg), elements: [] });
 export function newProject(w = 793.7, h = 1122.5) {

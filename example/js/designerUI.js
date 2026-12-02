@@ -3,7 +3,8 @@
 // headless Designer controller (studio.designer) and its events. Nothing here
 // touches the engine or the core internals — every operation goes through the
 // controller's public API.
-import { h, clear, section, tabs, btn, iconBtn, ic, row, selectInput, toast, download, pickFile, clone, toHex6, dataForm, galleryPickerEl } from './ui.js';
+import { h, clear, section, tabs, panelTabs, btn, iconBtn, ic, row, selectInput, toast, download, pickFile, clone, toHex6, dataForm, galleryPickerEl } from './ui.js';
+import { filterElements, groupElements } from '../../js/app.js';
 import { exportPanel } from './exportUI.js';
 import { assetFormOpts } from './assets.js';
 
@@ -258,18 +259,60 @@ export function mountDesignerUI(studio, els) {
     else body.append(exportTab());
   }
 
-  // ---- left panel ----
-  function palette() {
-    const items = [['text', 'Text'], ['rect', 'Box'], ['ellipse', 'Ellipse'], ['line', 'Line'], ['polygon', 'Star'], ['image', 'Image'], ['table', 'Table']];
-    const ICON = { text: 'text', rect: 'square', ellipse: 'circle', line: 'line', polygon: 'star', image: 'image', table: 'table' };
-    return h('div', { class: 'palette' }, items.map(([t, l]) => h('button', {
-      title: `Add ${l}`,
-      onclick: async () => {
-        if (t === 'image') { const r = await pickFile('image/png,image/jpeg'); if (r) d.addImageFile(r.file); }
-        else if (t === 'polygon') d.addElement('polygon', { inner: 0.5, name: 'Star' });
-        else d.addElement(t);
+  // ---- left panel: Elements / Layers / Pages / Project ----
+  // The Elements tab renders the palette DYNAMICALLY from the Designer's
+  // registry (designer.listElements()) — built-ins plus any custom defs an
+  // importer registered. Grouped by category, searchable by label +
+  // keywords + category; re-renders when the registry changes ('elements'
+  // event) and when the tab is shown.
+  let leftTab = 'elements';
+  let searchQuery = '';
+  const paletteBox = h('div', { class: 'elements-palette' });
+  const searchInput = h('input', { type: 'text', placeholder: 'Search elements…', 'aria-label': 'Search elements' });
+  searchInput.addEventListener('input', () => { searchQuery = searchInput.value; drawPalette(); });
+  const elementsBox = h('div', { class: 'elements' },
+    h('div', { class: 'element-search' }, ic('search'), searchInput), paletteBox);
+  function drawPalette() {
+    clear(paletteBox);
+    const groups = groupElements(filterElements(d.listElements(), searchQuery));
+    if (!groups.length) {
+      paletteBox.append(h('p', { class: 'empty-note' }, `No elements match “${searchQuery.trim()}”.`));
+      return;
+    }
+    for (const [cat, items] of groups) {
+      paletteBox.append(h('div', { class: 'palette-cat' }, cat));
+      const grid = h('div', { class: 'palette' });
+      for (const def of items) {
+        grid.append(h('button', {
+          title: `Add ${def.label}`,
+          onclick: async () => {
+            // Image defs open a file picker (an image with no source renders
+            // nothing); the def's fit/clip still apply — circle-crop defs
+            // (Photo, Avatar) are squared to the smaller side.
+            if (def.type === 'image') {
+              const r = await pickFile('image/png,image/jpeg');
+              if (!r) return;
+              const e = await d.addImageFile(r.file);
+              const upd = {};
+              if (def.defaults?.fit) upd.fit = def.defaults.fit;
+              if (def.defaults?.clip !== undefined) upd.clip = def.defaults.clip;
+              if (def.defaults?.clip === 'circle') { const s = Math.min(e.w, e.h); upd.w = s; upd.h = s; }
+              if (Object.keys(upd).length) { d.updateElement(e.id, upd); d.commit(); }
+              return;
+            }
+            d.addElementFromDef(def.id);
+          }
+        }, ic(def.icon || 'square'), def.label));
       }
-    }, ic(ICON[t]), l)));
+      paletteBox.append(grid);
+    }
+  }
+  function drawLeftTab(body) {
+    clear(body);
+    if (leftTab === 'elements') { body.append(elementsBox); drawPalette(); }
+    else if (leftTab === 'layers') { body.append(dom.layers); drawLayers(); }
+    else if (leftTab === 'pages') { body.append(dom.pages); drawPages(); }
+    else if (leftTab === 'project') { body.append(dom.project); drawLeftParts(); }
   }
   const LAYER_ICON = { text: 'text', rect: 'square', ellipse: 'circle', line: 'line', polygon: 'star', path: 'svg', image: 'image', table: 'table' };
   function drawLayers() {
@@ -353,7 +396,13 @@ export function mountDesignerUI(studio, els) {
   dom.layers = h('div', { class: 'layers' });
   dom.pages = h('div', { class: 'pagelist' });
   dom.project = h('div');
-  left.append(h('div', { class: 'p-head' }, 'Add'), palette(), h('div', { class: 'p-head' }, 'Layers'), dom.layers, h('div', { class: 'p-head' }, 'Pages'), dom.pages, h('div', { class: 'p-head' }, 'Project'), dom.project);
+  // Tabbed left panel (same panelTabs helper as the right panel, so both
+  // tab bars behave the same): Elements, Layers, Pages, Project.
+  const leftTabs = panelTabs(
+    [['elements', 'Elements', 'grid'], ['layers', 'Layers', 'layers'], ['pages', 'Pages', 'fileText'], ['project', 'Project', 'folder']],
+    leftTab,
+    (id, body) => { leftTab = id; drawLeftTab(body); });
+  left.append(leftTabs.wrap);
   dom.body = h('div');
   const bar = tabs([['design', 'Design', 'sliders'], ['data', 'Data', 'database'], ['export', 'Export', 'download']], tab, (id) => { tab = id; buildInspector(); });
   right.append(bar, dom.body);
@@ -362,6 +411,7 @@ export function mountDesignerUI(studio, els) {
   on('selection', () => { drawLayers(); buildInspector(); });
   on('render', () => syncFields());
   on('history', updateUndoRedo);
+  on('elements', () => drawPalette()); // a def was registered / unregistered
   on('requestImage', ({ id }) => { openGalleryModal((a) => d.replaceImage(id, a.src)); });
 
   drawLeftParts();

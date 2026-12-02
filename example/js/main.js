@@ -9,6 +9,7 @@ import { mountLibraryUI } from './libraryUI.js';
 import { mountSvgUI } from './svgUI.js';
 import { mountCodeUI } from './codeUI.js';
 import { mountSpecUI } from './specUI.js';
+import { CUSTOM_ELEMENTS } from './customElements.js';
 
 const MODE_UI = { designer: mountDesignerUI, library: mountLibraryUI, svg: mountSvgUI, code: mountCodeUI, spec: mountSpecUI };
 const MODE_ICON = { library: 'library', designer: 'designer', svg: 'svg', code: 'code', spec: 'spec' };
@@ -21,7 +22,11 @@ const savedMode = localStorage.getItem('folio-studio-mode');
 const studio = await createStudio('#viewportHost', {
   mode: savedMode && MODE_UI[savedMode] ? savedMode : 'library',
   autosave: true,
-  storageKey: 'folio-studio-project'
+  storageKey: 'folio-studio-project',
+  // Custom palette components (school themed) — registered on the Designer
+  // through the public `elements` option; they appear in the Designer's
+  // Elements tab under "School", searchable like the built-ins.
+  elements: CUSTOM_ELEMENTS
 });
 
 // ---- drawers (mobile): the side panels slide over the stage ----

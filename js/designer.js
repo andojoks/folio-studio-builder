@@ -10,6 +10,7 @@
 // needs to hand in (images, fonts, files) arrives as values, never dialogs.
 import { registry, addCustomFont, fontFamilies, fontWeights } from './engine.js';
 import { buildDoc, newElement, newPage, newProject, PAGE_PRESETS, solid, polyPoints } from './model.js';
+import { BUILTIN_ELEMENTS } from './elements.js';
 import { toTemplateModule, toSvgTemplates } from './codegen.js';
 import { STARTERS } from './starters.js';
 import { projectFromTemplate } from './template-import.js';
@@ -42,6 +43,11 @@ export class Designer {
     this.options = ctx.options || {};
     this.P = null; this.pageIdx = 0; this.sel = []; this.doc = null; this.measured = {};
     this.snapOn = true; this.clip = null;
+    // Element registry (the palette catalogue): instance-scoped, seeded with
+    // the built-in defs. Importers add their own with registerElement() or
+    // the `elements` option of createStudio(). Emits 'elements' on change.
+    this._elements = new Map();
+    for (const def of BUILTIN_ELEMENTS) this._elements.set(def.id, def);
     this.hist = { stack: [], idx: -1 }; this.session = null; this.guides = []; this.marquee = null;
     this.raf = 0; this.editing = null; this.activated = false; this.templateKey = null; this.lastTemplateKey = null;
     this.autosaveFn = debounce(() => {
@@ -295,6 +301,42 @@ export class Designer {
     this.sel = ids;
     this.drawOverlay();
     this.emit('selection', { ids: [...this.sel], elements: this.selectedElements() });
+  }
+
+  // ---- element registry (the palette catalogue) --------------------------------
+  // A def is { id, type?, label, category, icon, keywords?, defaults?, create? }.
+  // Simple defs (type + defaults) create one element of a built-in type;
+  // compound defs (create(designer)) add several elements and return them.
+  // Registering/unregistering emits 'elements' so a palette can re-render.
+  registerElement(def) {
+    if (!def || !def.id) throw new Error('registerElement: def needs an id');
+    this._elements.set(def.id, def);
+    this.emit('elements', { defs: this.listElements() });
+    return def;
+  }
+  unregisterElement(id) {
+    const ok = this._elements.delete(id);
+    if (ok) this.emit('elements', { defs: this.listElements() });
+    return ok;
+  }
+  /** Defs in registration order (built-ins first, then custom ones). */
+  listElements() { return [...this._elements.values()]; }
+  getElementDef(id) { return this._elements.get(id) || null; }
+  /** Add a palette item by def id. Simple defs go through addElement (centred,
+   *  selected); factory defs run def.create(designer) and select what they
+   *  return. Returns the created element(s), or null for an unknown id. */
+  addElementFromDef(id) {
+    const def = this.getElementDef(id);
+    if (!def) return null;
+    if (typeof def.create === 'function') {
+      const out = def.create(this);
+      const els = (Array.isArray(out) ? out : out ? [out] : []).filter(Boolean);
+      const ids = els.map(e => (typeof e === 'string' ? e : e.id)).filter(Boolean);
+      this.commit(); // capture any repositioning the factory did via updateElement
+      if (ids.length) this.select(ids);
+      return els;
+    }
+    return this.addElement(def.type, { name: def.label, ...(def.defaults || {}) });
   }
 
   // ---- element mutations ----------------------------------------------------------------------

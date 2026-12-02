@@ -54,10 +54,17 @@ export function tabs(items, initial, onChange, opts = {}) {
   const bar = h('div', { class: 'tabs' + (opts.vertical ? ' vertical' : '') + (opts.className ? ' ' + opts.className : '') });
   const draw = (cur) => {
     clear(bar);
-    items.forEach(([id, label, icn]) => bar.append(h('button', {
-      class: id === cur ? 'on' : '', title: label, 'data-id': id,
-      onclick: () => { draw(id); onChange(id); }
-    }, icn ? ic(icn) : null, opts.vertical ? h('span', { class: 'tab-label' }, label) : h('span', null, label))));
+    items.forEach(([id, label, icn]) => {
+      // Vertical (rail) tabs show the label as a styled CSS tooltip
+      // (data-tip) and hide the text label — no native `title`, or the
+      // browser would show a second tooltip next to the CSS one.
+      // Horizontal tab bars keep the visible label and the native title.
+      const props = { class: id === cur ? 'on' : '', 'data-id': id,
+        onclick: () => { draw(id); onChange(id); } };
+      if (opts.vertical) props['data-tip'] = label;
+      else props.title = label;
+      bar.append(h('button', props, icn ? ic(icn) : null, opts.vertical ? h('span', { class: 'tab-label' }, label) : h('span', null, label)));
+    });
   };
   draw(initial);
   return bar;

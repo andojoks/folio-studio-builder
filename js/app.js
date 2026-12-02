@@ -16,9 +16,11 @@
 //                                          // page, zoom, view, mode, history,
 //                                          // status, toast, error, requestImage
 //
-// Options: { mode, project, starter, autosave, storageKey, on* }.
+// Options: { mode, project, starter, autosave, storageKey, elements, on* }.
 // Persistence is opt-in: pass autosave: true to restore + autosave the current
 // designer project in localStorage (default key 'folio-studio-project').
+// `elements` is an array of element defs (see js/elements.js) registered on
+// the Designer — custom palette components the importer adds programmatically.
 import { Stage } from './stage.js';
 import { Designer } from './designer.js';
 import { Library } from './library.js';
@@ -26,6 +28,14 @@ import { SvgMode } from './svgmode.js';
 import { CodeMode } from './codemode.js';
 import { SpecMode } from './specmode.js';
 import { initFonts } from './engine.js';
+
+// Public helpers for importers that define their own palette components:
+// `compound` builds a multi-part component, `solid` makes a fill paint, and
+// `filterElements` / `groupElements` / `BUILTIN_ELEMENTS` let an importer
+// render or extend the palette. Re-exported here so the example (and any
+// importer) only ever imports the public entry, never a core internal.
+export { compound, filterElements, groupElements, matchElement, BUILTIN_ELEMENTS, ELEMENT_CATEGORIES } from './elements.js';
+export { solid, newElement } from './model.js';
 
 function createEmitter() {
   const map = new Map();
@@ -52,6 +62,9 @@ export async function createStudio(container, options = {}) {
   const stage = new Stage(root, (ev, payload) => events.emit(ev, payload));
   const ctx = { stage, events, options };
   const designer = new Designer(ctx);
+  // Custom palette components, registered on the Designer right after it is
+  // created (built-in defs are already seeded by the Designer itself).
+  for (const def of options.elements || []) designer.registerElement(def);
   const library = new Library(ctx);
   const svg = new SvgMode(ctx);
   const code = new CodeMode(ctx);
