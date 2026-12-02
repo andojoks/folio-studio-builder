@@ -127,7 +127,7 @@ The Library selection is the current template. Switching tabs carries it into th
 
 Switching away and back does not lose your work: Designer reloads the template only when the template or theme changes — a data change just syncs the data and keeps your element edits (rebound `{{...}}` texts update); SVG likewise keeps your source edits while the template is unchanged. The Export tab's **Open in Designer** / **Open as SVG** buttons always re-convert from scratch. Loading a starter, a blank, a menu or a file explicitly replaces the current document in that mode.
 
-Fidelity limits, stated honestly: pattern fills (texture tiles) and non-horizontal lines are dropped in conversion; paths and custom polygons are kept as shapes that scale and move with their bounding box (their point/path data is read-only in the inspector); tables arrive as separate shapes and texts, not as table elements; text that does not match any data value stays static. The conversion is verified by `test/template-check.mjs` (see `npm test`).
+Fidelity limits, stated honestly: pattern fills (texture tiles) and non-horizontal lines are dropped in conversion; paths and custom polygons are kept as shapes that scale and move with their bounding box (their point/path data is read-only in the inspector); tables arrive as separate shapes and texts, not as table elements; text that does not match any data value stays static. The conversion is verified by `test/template-check.mjs` (see `npm test`): for every template it asserts the designer rebuild and the SVG round-trip reproduce the original's exact phrases and text positions (within 2px), so all four tabs render the same document.
 
 ## Operation checklist
 

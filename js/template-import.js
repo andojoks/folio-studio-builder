@@ -73,11 +73,11 @@ export function rebindSvg(src, data) {
     if (el.tag === 'text') {
       const content = el.text;
       const bound = rebindText(content, data, used);
-      if (bound !== content) { el.children = [bound]; return; }
+      if (bound !== content) { hoistPosition(el); el.children = [bound]; return; }
       const collapsed = content.replace(/\s+/g, ' ').trim();
       if (collapsed && collapsed !== content) {
         const bound2 = rebindText(collapsed, data, used);
-        if (bound2 !== collapsed) el.children = [bound2];
+        if (bound2 !== collapsed) { hoistPosition(el); el.children = [bound2]; }
       }
       return;
     }
@@ -353,6 +353,30 @@ function measureWidth(text, opts, ctx) {
     return Math.max(8, text.length * (opts.size || 14) * 0.6);
   }
 }
+/** Distance from the first baseline up to the top of the first line's box,
+ *  from the engine's own metrics (font ascent/descent + line-height). The old
+ *  size*0.8 constant put every text too low, by more the larger the font
+ *  (130px Cinzel landed ~20px low). Falls back to the constant when the font
+ *  cannot be resolved. */
+function firstLineAbove(o, ctx) {
+  try {
+    const style = { 'font-family': o.family, 'font-weight': o.weight, 'font-style': o.italic ? 'italic' : 'normal', 'font-size': o.size, 'line-height': { mult: o.lineHeight } };
+    return ctx.scratch.layout.metrics(style).above;
+  } catch {
+    return o.size * 0.8;
+  }
+}
+/** The live-text export stores a <text>'s position only on its <tspan x y>
+/// children and strips x/y from the parent. Replacing the tspans with a plain
+/// binding would leave the parent with no coordinates, so fromSVG would lay
+/// it out at (0,0) — every rebound text piling up in the top-left corner.
+/// Hoist the first tspan's position onto the parent first. */
+function hoistPosition(el) {
+  const first = (el.children || []).find(c => typeof c !== 'string' && c.tag === 'tspan');
+  if (!first) return;
+  if (first.attrs.x !== undefined) el.attrs.x = first.attrs.x;
+  if (first.attrs.y !== undefined) el.attrs.y = first.attrs.y;
+}
 function convertText(el, m, ctx) {
   const a = el.attrs;
   const content = el.text || '';
@@ -363,16 +387,26 @@ function convertText(el, m, ctx) {
   const size = num(a['font-size'], 14);
   const family = String(a['font-family'] || 'Poppins').split(',')[0].trim() || 'Poppins';
   const weight = a['font-weight'] !== undefined ? num(a['font-weight'], 400) : 400;
+  const italic = a['font-style'] === 'italic';
+  const lineHeight = num(a['line-height'], 1.3);
   const letterSpacing = num(a['letter-spacing'], 0);
   const [ax, ay] = applyPoint(mm, num(a.x), num(a.y));
-  const top = ay - size * 0.8; // engine y is the baseline; designer y is the box top
+  const top = ay - firstLineAbove({ family, size, weight, italic, lineHeight }, ctx); // engine y is the baseline; designer y is the box top
   let w, align, x;
   if (a['inline-size'] !== undefined) {
     w = num(a['inline-size']);
     align = a['text-align'] || 'left';
     x = ax;
   } else {
-    w = measureWidth(content, { font: family, size, weight, letterSpacing }, ctx);
+    // Headroom: the designer renders text through textBlock, which wraps at
+    // the box width. A width exactly equal to the measured text is a boundary
+    // condition — any measurement difference between measureText and the
+    // layout wraps the last word onto a second line ("D. Mbeki" -> "D." /
+    // "Mbeki", "Northfield Academy" -> "Northfield" / "Academy"). Give it
+    // room to stay on one line. Safe for every anchor: the rendered position
+    // is set by the anchor point and alignment, not by the box width.
+    // Italic must be passed to the measurement (an italic string is wider).
+    w = Math.ceil(measureWidth(content, { font: family, size, weight, italic, letterSpacing }, ctx) * 1.05) + 4;
     const anchor = a['text-anchor'] || 'start';
     if (anchor === 'middle') { align = 'center'; x = ax - w / 2; }
     else if (anchor === 'end') { align = 'right'; x = ax - w; }
@@ -384,8 +418,8 @@ function convertText(el, m, ctx) {
   return newElement('text', {
     x: r2(x), y: r2(top), w: r2(Math.max(8, w)), h: 40, autoH: true,
     fill: fill || solid('#111827'),
-    text: { content: bound, font: family, size: r2(size), weight, italic: a['font-style'] === 'italic', align,
-      lineHeight: num(a['line-height'], 1.3), letterSpacing: r2(letterSpacing), transform: 'none',
+    text: { content: bound, font: family, size: r2(size), weight, italic, align,
+      lineHeight, letterSpacing: r2(letterSpacing), transform: 'none',
       underline: a['text-decoration'] === 'underline', valign: 'top' },
     opacity: opOf(el), rotate, name: content.trim().slice(0, 28) || 'Text'
   });
