@@ -26,3 +26,7 @@ npm start     # http://localhost:5173/example/
 The example enables autosave (`storageKey: 'folio-studio-project'`) and keeps saved designs in localStorage under `folio-studio-saved`, exactly like v1.
 
 On narrow screens (≤ 900px) the mode rail becomes a bottom navigation bar and the side panels become slide-over drawers, toggled from the top bar or by tapping a mode.
+
+## Deploy note — cache-buster
+
+`index.html` loads the stylesheet and `main.js` with a `?v=` query string. Bump it on every change to `example/`, or a browser can run a cached script against a new page (or the reverse) and the whole app breaks, because the shell ids the script expects no longer exist. (That is what happened on the 2 Dec redesign push: a cached old `main.js` ran against the new page, which has no `#modes` nav any more, and died at `nav.append`.)

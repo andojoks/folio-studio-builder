@@ -30,19 +30,22 @@ const studio = await createStudio('#viewportHost', {
 });
 
 // ---- drawers (mobile): the side panels slide over the stage ----
+// The shell ids are looked up defensively: a stale cached page (old
+// index.html) must not kill the whole app — the stage still renders and the
+// user can hard-refresh. The ?v= cache-buster in index.html is what normally
+// prevents a stale shell.
 const isMobile = () => window.matchMedia('(max-width: 900px)').matches;
 function openDrawer(which) {
   if (!isMobile()) return;
   left.classList.toggle('open', which === 'left');
   right.classList.toggle('open', which === 'right');
-  backdrop.hidden = which == null;
+  if (backdrop) backdrop.hidden = which == null;
 }
 function closeDrawers() { openDrawer(null); }
-backdrop.onclick = closeDrawers;
-$('#toggleLeft').append(ic('panelLeft'));
-$('#toggleLeft').onclick = () => openDrawer(left.classList.contains('open') ? null : 'left');
-$('#toggleRight').append(ic('panelRight'));
-$('#toggleRight').onclick = () => openDrawer(right.classList.contains('open') ? null : 'right');
+if (backdrop) backdrop.onclick = closeDrawers;
+const toggleLeft = $('#toggleLeft'), toggleRight = $('#toggleRight');
+if (toggleLeft) { toggleLeft.append(ic('panelLeft')); toggleLeft.onclick = () => openDrawer(left.classList.contains('open') ? null : 'left'); }
+if (toggleRight) { toggleRight.append(ic('panelRight')); toggleRight.onclick = () => openDrawer(right.classList.contains('open') ? null : 'right'); }
 
 // ---- mode nav: the side rail (desktop) and the bottom nav (mobile) ----
 function goMode(id) {
@@ -52,13 +55,13 @@ function goMode(id) {
 const railTabs = tabs(
   Object.entries(studio.modes).map(([id, m]) => [id, m.label, MODE_ICON[id]]),
   studio.mode, goMode, { vertical: true, className: 'rail-tabs' });
-rail.append(railTabs);
-for (const [id, m] of Object.entries(studio.modes)) {
+if (rail) rail.append(railTabs);
+if (mobileNav) for (const [id, m] of Object.entries(studio.modes)) {
   mobileNav.append(h('button', { 'data-mode': id, onclick: () => goMode(id) }, ic(MODE_ICON[id]), h('span', null, m.label)));
 }
 function syncModeNav(id) {
-  rail.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.id === id));
-  mobileNav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === id));
+  if (rail) rail.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.id === id));
+  if (mobileNav) mobileNav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === id));
 }
 
 // ---- stage bar ----
@@ -84,7 +87,7 @@ function syncDocName() {
     else if (studio.mode === 'code') name = studio.code.getName() || 'Template';
     else if (studio.mode === 'spec') name = studio.spec.getName() || 'Spec';
   } catch { name = ''; }
-  $('#docName').textContent = name || studio.modes[studio.mode]?.label || studio.mode;
+  $('#docName') && ($('#docName').textContent = name || studio.modes[studio.mode]?.label || studio.mode);
 }
 function mountMode(id) {
   if (unmount) { unmount(); unmount = null; }
