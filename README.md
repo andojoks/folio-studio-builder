@@ -1,5 +1,7 @@
 # Folio Studio — headless document-studio builder
 
+**Try it live:** [andojoks.github.io/folio-studio-builder](https://andojoks.github.io/folio-studio-builder/) — the full studio UI from [`example/`](./example/README.md), running in your browser.
+
 The Folio Studio builder, v2. It is **headless**: `createStudio()` builds only the stage viewport inside the container you give it and hands you an API object. You bring your own UI — topbar, panels, buttons, inspector — and wire them to the API, Google Maps style. The full studio UI from v1 lives in [`example/`](./example/README.md) as the proof that every operation is supported by the public API.
 
 ## Install
@@ -113,7 +115,7 @@ Core methods take and return **data** — strings, plain JSON, data URLs, `Uint8
 
 ## The example
 
-[`example/`](./example/README.md) recreates the full v1 studio UI — topbar, mode nav, Add palette, Layers (drag-reorder, hide/lock), Pages, Project (starters/open/save/save-in-browser), inspector tabs (Design/Data/Export), code/SVG editors, library gallery with data/theme tabs, stage bar, status bar, toast — using **only** the public entry (`createStudio`). It imports no core internals; `npm test` greps for that. Serve it with `npm start` (`http://localhost:5173/example/`) — the repo root redirects there.
+[`example/`](./example/README.md) recreates the full v1 studio UI — topbar, mode nav, Add palette, Layers (drag-reorder, hide/lock), Pages, Project (starters/open/save/save-in-browser), inspector tabs (Design/Data/Export), code/SVG editors, library gallery with data/theme tabs, stage bar, status bar, toast — using **only** the public entry (`createStudio`). It imports no core internals; `npm test` greps for that. Serve it with `npm start` (`http://localhost:5173/example/`) — the repo root redirects there — or try it live at [andojoks.github.io/folio-studio-builder](https://andojoks.github.io/folio-studio-builder/).
 
 ## Operation checklist
 
