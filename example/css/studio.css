@@ -223,6 +223,18 @@ input[type=text], input[type=number], input:not([type]), select, textarea {
   padding: 8px 10px; outline: none; min-width: 0; transition: border-color .12s, box-shadow .12s;
 }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+/* P1-27: a visible focus style for everything keyboard users touch —
+ * buttons, tabs, palette items, rail, layers/pages rows, drag handles.
+ * Inputs/selects/textareas already had one (above); icon buttons, tabs
+ * and palette buttons had none. */
+button:focus-visible, [role="button"]:focus-visible, [role="slider"]:focus-visible, [role="tab"]:focus-visible,
+.layer:focus-visible, .page-card:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.drag-handle:focus-visible { background: var(--accent); opacity: 1; }
+/* Corrupt-autosave / corrupt-saved-list warnings (Project tab). */
+.corrupt-note { background: #fef3c7; border: 1px solid #fcd34d; border-radius: var(--r-sm); padding: 10px 12px; margin-bottom: 10px; }
+.corrupt-note .hint { margin: 4px 0 8px; }
 textarea { resize: vertical; font-family: inherit; line-height: 1.5; }
 input[type=color] { width: 36px; height: 30px; padding: 2px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: #fff; flex: none !important; cursor: pointer; }
 input[type=range] { width: 100%; accent-color: var(--accent); }

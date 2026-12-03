@@ -6,6 +6,14 @@
 // owns no buttons, labels or other chrome — state changes are emitted so the
 // importer's UI can reflect them. The layout-critical styles are set inline;
 // the visual look comes from the importer's stylesheet.
+//
+// Every SVG string is passed through sanitizeSvg() (js/sanitize.js) before
+// it reaches innerHTML: engine-produced SVG can carry a user-supplied
+// <script>/<style>/<foreignObject> or on*/javascript: attribute verbatim
+// (verified by PoC, test/svg-sanitize.mjs), and innerHTML would execute it
+// in the studio origin.
+import { sanitizeSvg } from './sanitize.js';
+
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 export class Stage {
@@ -37,6 +45,8 @@ export class Stage {
     const banner = document.createElement('div');
     banner.className = 'banner';
     banner.hidden = true;
+    banner.setAttribute('role', 'alert');
+    banner.setAttribute('aria-live', 'assertive');
     Object.assign(banner.style, { position: 'absolute', left: '16px', right: '16px', top: '12px', zIndex: '5' });
     const loading = document.createElement('div');
     loading.className = 'loading';
@@ -67,10 +77,13 @@ export class Stage {
 
   render() {
     if (!this.doc) return;
+    // P0-8: a document with no pages (e.g. from an empty spec) used to
+    // throw an uncaught TypeError reading p.width of undefined.
     const p = this.doc.pages[this.page];
+    if (!p) { this.error(new Error('Document has no pages — nothing to render')); return; }
     if (this.view === 'pdf') { this.renderPdf(); return; }
     const svg = this.doc.toSVG(this.page, { textMode: 'path' });
-    this.host.innerHTML = svg.replace(/^<\?xml[^>]*\?>\s*/, '');
+    this.host.innerHTML = sanitizeSvg(svg.replace(/^<\?xml[^>]*\?>\s*/, ''));
     if (p.width !== this.w || p.height !== this.h) {
       this.w = p.width; this.h = p.height;
       if (this.overlay) this.overlay.setAttribute('viewBox', `0 0 ${this.w} ${this.h}`);
@@ -104,7 +117,7 @@ export class Stage {
   }
 
   setZoom(z, fromFit = false) {
-    this.zoom = Math.max(0.1, Math.min(4, z));
+    this.zoom = Math.max(0.1, Math.min(8, z)); // documented range 0.1–8 (P1-21; was 0.1–4)
     if (!fromFit) this.fitMode = false;
     this.applySize();
     this.emit('zoom', { zoom: this.zoom });

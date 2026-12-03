@@ -4,6 +4,7 @@
 // and the 'change' event. The spec is the same JSON the PHP port's
 // Spec::buildDoc consumes, so the tab doubles as a demonstration of that format.
 import { buildDoc, newProject } from './model.js';
+import { validateProjectShape } from './doc-options.js';
 import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
 import { debounce } from './util.js';
 
@@ -52,8 +53,9 @@ export class SpecMode {
   parseSpec(text, what = 'Spec') {
     let project;
     try { project = JSON.parse(text || '{}'); } catch (e) { throw new Error(`${what} JSON: ${e.message}`); }
-    if (!project || typeof project !== 'object' || Array.isArray(project)) throw new Error(`${what} must be a JSON object with a "pages" array`);
-    if (!Array.isArray(project.pages)) throw new Error(`${what} must have a "pages" array`);
+    // P0-8: validate the shape, not just that `pages` is an array — an
+    // empty pages array used to pass and then crash the stage.
+    validateProjectShape(project, what);
     return project;
   }
 
@@ -67,6 +69,8 @@ export class SpecMode {
       this.emit('status', { text: `${project.name || 'spec'} · ${doc.pages.length} page(s) · ran OK` });
       this.emit('change', { label: 'spec' });
     } catch (e) {
+      // P1-23: clear the last good document — exports must not ship it.
+      this.doc = null;
       this.stage.error(e);
       this.emit('status', { text: 'Error — see banner' });
     }
@@ -82,7 +86,10 @@ export class SpecMode {
     this.emit('change', { label: 'spec' });
   }
 
-  getDoc() { return this.doc; }
+  getDoc() {
+    if (!this.doc) throw new Error('No successful Spec run yet — fix the error shown in the banner before exporting.');
+    return this.doc;
+  }
   getPage() { return this.stage.page; }
   get slug() { return slugify(this.project?.name || 'spec'); }
   toPDF() { return pdfBytes(this.getDoc()); }

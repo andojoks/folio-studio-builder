@@ -27,6 +27,7 @@ export function mountSvgUI(studio, els) {
     clear(body);
     if (t === 'data') body.append(section('Template data',
       h('p', { class: 'hint' }, 'Bound into the SVG before conversion: ', h('code', null, '{{name}}'), ' ', h('code', null, '{{price | currency}}'), ' ', h('code', null, '{{#each items}}…{{/each}}'), ' ', h('code', null, '{{#if x}}…{{/if}}'), '.'),
+      h('p', { class: 'hint' }, 'SVG mode shows page 1 only — a multi-page template loses its later pages here. Open it in the Designer to see them all. Pasted or opened SVG is sanitised before rendering: script, style, foreignObject and event-handler attributes are stripped.'),
       // Data as labelled inputs, not raw JSON.
       jsonDataForm(svg.getData(), (obj) => svg.setData(obj), undefined, assetFormOpts(studio)),
       h('p', { class: 'hint' }, 'Text wraps with SVG 2 ', h('code', null, 'inline-size'), ' + CSS ', h('code', null, 'text-align'), ' / ', h('code', null, 'line-height'), '. Fonts: Lora, Poppins, Playfair Display, Cinzel, Great Vibes, Pinyon Script (or add your own in Designer › Fonts).')));

@@ -14,9 +14,11 @@ import { buildDoc, newElement, newPage, newProject, PAGE_PRESETS, solid, polyPoi
 import { BUILTIN_ELEMENTS } from './elements.js';
 import { toTemplateModule, toSvgTemplates } from './codegen.js';
 import { STARTERS } from './starters.js';
-import { projectFromTemplate } from './template-import.js';
+import { convertTemplate } from './template-import.js';
+import { summarizeConversionStats, validateProjectShape } from './doc-options.js';
 import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
 import { debounce, clone, uid, templateKey } from './util.js';
+import { validateImageFile, downscaleDataUrl } from './image-validation.js';
 import { toBase64, fromBase64 } from '@andojoks/folio-studio-js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -51,9 +53,28 @@ export class Designer {
     for (const def of BUILTIN_ELEMENTS) this._elements.set(def.id, def);
     this.hist = { stack: [], idx: -1 }; this.session = null; this.guides = []; this.marquee = null;
     this.raf = 0; this.editing = null; this.activated = false; this.templateKey = null; this.lastTemplateKey = null;
+    this._rev = 0; // project revision — Pages-thumbnail cache key (P1-28)
+    this._svgCache = null;
+    this._corruptAutosave = null; // { key, raw, at } when the autosave JSON was corrupt (P0-9)
+    this._quotaWarned = false;
+    this._lastNudge = null; // arrow-key coalescing (P1-24)
+    this._lastRenderError = null;
+    // Debounced commit for Data-tab edits (P1-10): the form mutates the
+    // data object in place on every keystroke, so committing on each one
+    // would flood history; this commits once the user pauses.
+    this._dataCommit = debounce(() => { if (this.P) this.commit(); }, 500);
     this.autosaveFn = debounce(() => {
       if (!this.options.autosave || !this.P) return;
-      try { localStorage.setItem(this.options.storageKey || 'folio-studio-project', JSON.stringify({ ...JSON.parse(this.snapshot()), fonts: this.P.fonts, templateKey: this.templateKey, lastTemplateKey: this.lastTemplateKey })); } catch { /* quota */ }
+      // P0-9: never autosave over a corrupt autosave the user has not
+      // dealt with — the next commit would destroy whatever was saved.
+      if (this._corruptAutosave) return;
+      try { localStorage.setItem(this.options.storageKey || 'folio-studio-project', JSON.stringify({ ...JSON.parse(this.snapshot()), fonts: this.P.fonts, templateKey: this.templateKey, lastTemplateKey: this.lastTemplateKey })); }
+      catch (e) {
+        if (!this._quotaWarned) {
+          this._quotaWarned = true;
+          this.emit('toast', { message: 'Autosave failed — browser storage is full. Use Save file in the Project tab.' });
+        }
+      }
     }, 600);
     this._onKey = (ev) => this.onKey(ev);
     this._onPaste = (ev) => this.onPaste(ev);
@@ -64,7 +85,9 @@ export class Designer {
       const defId = e.dataTransfer.getData('application/x-folio-element');
       if (defId) { this._dropPalette(defId, e); return; }
       const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/'));
-      if (f) this.addImageFile(f);
+      // P1-25: a decode/validation failure on drop used to be an
+      // unhandled rejection.
+      if (f) this.addImageFile(f).catch((err) => this.emit('toast', { message: err.message }));
     };
     this._onDragOver = (e) => {
       e.preventDefault();
@@ -148,7 +171,21 @@ export class Designer {
     if (this.P) return;
     let saved = null;
     if (this.options.autosave) {
-      try { saved = JSON.parse(localStorage.getItem(this.options.storageKey || 'folio-studio-project') || 'null'); } catch { /* ignore */ }
+      const key = this.options.storageKey || 'folio-studio-project';
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        try { saved = JSON.parse(raw); }
+        catch {
+          // P0-9: a corrupt autosave used to be swallowed and then
+          // overwritten by the next commit — permanent data loss. Keep
+          // the raw string aside under a dated key, tell the user, and
+          // refuse to autosave until they choose what to do with it.
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+          try { localStorage.setItem(`${key}.corrupt-${stamp}`, raw); } catch { /* quota */ }
+          this._corruptAutosave = { key, raw, at: stamp };
+          this.emit('toast', { message: 'Your saved design could not be read (corrupt autosave). It was kept aside — see the Project tab — and autosave is paused until you discard it.' });
+        }
+      }
     }
     if (this.options.project) this.loadProject(this.options.project);
     else if (saved?.pages?.length) {
@@ -163,34 +200,62 @@ export class Designer {
     else if (this.options.starter && STARTERS[this.options.starter]) this.loadProject(STARTERS[this.options.starter]());
     else this.loadProject(STARTERS.Certificate());
   }
+  /** The corrupt autosave kept aside by ensureProject(), if any. */
+  getCorruptAutosave() { return this._corruptAutosave; }
+  /** Discard the corrupt autosave (and its kept-aside copy) and resume autosaving. */
+  discardCorruptAutosave() {
+    if (!this._corruptAutosave) return false;
+    try { localStorage.removeItem(`${this._corruptAutosave.key}.corrupt-${this._corruptAutosave.at}`); } catch { /* ignore */ }
+    this._corruptAutosave = null;
+    this.autosaveFn();
+    return true;
+  }
   loadProject(p) {
+    // P0-8: validate the shape before anything reads p.pages[0] — a
+    // malformed project used to crash the stage with an uncaught
+    // TypeError and no error banner.
+    validateProjectShape(p);
     // Assets are the studio's reusable gallery (logos, photos, signatures).
     // A project that carries no `assets` field — a template conversion, a
     // starter — keeps the gallery the user already built; a project that
     // carries one (a saved file, an autosave, a spec) uses its own.
     const prevAssets = this.P?.assets;
     this.templateKey = null; // a directly loaded project is not "the template" any more
-    this.P = { fonts: [], data: {}, assets: [], ...p };
+    this.P = { fonts: [], data: {}, assets: [], preset: 'strict', docOptions: {}, ...p };
     if (!Array.isArray(this.P.assets)) this.P.assets = [];
     if (p.assets === undefined && prevAssets?.length) this.P.assets = prevAssets;
     this.ensureFonts(this.P);
-    this.pageIdx = 0; this.sel = [];
+    this.pageIdx = Math.max(0, Math.min(p.pageIdx ?? 0, this.P.pages.length - 1));
+    this.sel = Array.isArray(p.sel) ? p.sel.filter(id => this.P.pages.flatMap(pg => pg.elements).some(e => e.id === id)) : [];
     this.hist = { stack: [], idx: -1 };
+    this._rev++;
     this.commit(true);
   }
   newProject() { this.loadProject(newProject()); }
   loadStarter(name) {
     if (STARTERS[name]) { this.loadProject(STARTERS[name]()); this.stage.fit(); }
   }
-  /** Load a library template as an editable project (converted, not approximated). */
+  /** Load a library template as an editable project (converted, not approximated).
+   *  Returns the conversion stats, and toasts a one-line summary when the
+   *  conversion dropped or approximated anything (P1-18) — the loss used
+   *  to be silent. Also emits 'conversion' { stats, template }. */
   loadTemplate(name, data, theme) {
-    this.loadProject(projectFromTemplate(name, data, theme));
+    const { project, stats } = convertTemplate(name, data, theme);
+    this.loadProject(project);
     this.templateKey = templateKey(name, theme);
     this.lastTemplateKey = this.templateKey;
+    const summary = summarizeConversionStats(stats);
+    if (summary) this.emit('toast', { message: `${summary} — see the README “Fidelity limits” section.` });
+    this.emit('conversion', { stats, template: name });
+    return stats;
   }
   getProject() { return this.P; }
   toJSON() { return JSON.stringify({ ...JSON.parse(this.snapshot()), fonts: this.P.fonts }); }
-  loadProjectJSON(text) { this.loadProject(JSON.parse(text)); }
+  loadProjectJSON(text) {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (e) { throw new Error(`Project JSON: ${e.message}`); }
+    this.loadProject(parsed); // loadProject validates the shape (P0-8)
+  }
   setProjectName(name) { this.P.name = name; this.commit(); this.schedule(); }
   setPageSize(w, h) {
     this.P.width = Math.max(50, w); this.P.height = Math.max(50, h);
@@ -204,6 +269,24 @@ export class Designer {
   setData(data) { this.P.data = data; this.commit(); this.schedule(); }
   setProjectData(data) { return this.setData(data); }
   getData() { return this.P.data; }
+  /** Commit Data-tab edits once the user pauses typing (P1-10). The
+   *  data form mutates the data object in place; without this, edits
+   *  were never committed and never autosaved. */
+  scheduleCommit() { this._dataCommit(); }
+  // ---- document options (preset + overrides; see js/doc-options.js) ----
+  getPreset() { return this.P?.preset || 'strict'; }
+  /** Select a document preset ('strict' | 'lenient' | 'single-page' |
+   *  'draft'). Stored on the project, so it persists in the project JSON
+   *  and the Spec. */
+  setPreset(preset) { this.P.preset = preset; this.commit(); this.schedule(); }
+  getDocOptions() { return { ...(this.P?.docOptions || {}) }; }
+  /** Override one document option on top of the preset (e.g.
+   *  setDocOption('pagination', 'off')). Pass undefined to clear it. */
+  setDocOption(key, value) {
+    if (value === undefined) delete this.P.docOptions[key];
+    else this.P.docOptions[key] = value;
+    this.commit(); this.schedule();
+  }
 
   // ---- pages ---------------------------------------------------------------------------
   addPage() {
@@ -274,14 +357,30 @@ export class Designer {
   }
 
   // ---- history ----------------------------------------------------------------------------
-  snapshot() { return JSON.stringify({ name: this.P.name, width: this.P.width, height: this.P.height, pages: this.P.pages, data: this.P.data, assets: this.P.assets || [], template: this.P.template, theme: this.P.theme }); }
-  commit(initial = false) {
+  snapshot() { return JSON.stringify({ name: this.P.name, width: this.P.width, height: this.P.height, pages: this.P.pages, data: this.P.data, assets: this.P.assets || [], template: this.P.template, theme: this.P.theme, preset: this.P.preset || 'strict', docOptions: this.P.docOptions || {}, pageIdx: this.pageIdx, sel: [...this.sel] }); }
+  commit(initial = false, { replace = false } = {}) {
     const s = this.snapshot();
     if (this.hist.stack[this.hist.idx] === s) return;
-    this.hist.stack.length = this.hist.idx + 1;
-    this.hist.stack.push(s);
-    if (this.hist.stack.length > 80) this.hist.stack.shift();
-    this.hist.idx = this.hist.stack.length - 1;
+    if (replace && this.hist.stack.length > 1) {
+      // Coalesce into the previous entry (arrow-key nudges, P1-24):
+      // replace the top snapshot instead of pushing a new one.
+      this.hist.stack[this.hist.idx] = s;
+    } else {
+      this.hist.stack.length = this.hist.idx + 1;
+      this.hist.stack.push(s);
+      if (this.hist.stack.length > 80) this.hist.stack.shift();
+      this.hist.idx = this.hist.stack.length - 1;
+    }
+    // P1-25: cap history by bytes, not just by entries — a project with a
+    // multi-MB embedded image is ~80 × that size as JSON strings. Drop
+    // the oldest entries (never the current one) past 8 MB total.
+    let bytes = this.hist.stack.reduce((a, x) => a + x.length, 0);
+    while (bytes > 8 * 1024 * 1024 && this.hist.stack.length > 2) {
+      bytes -= this.hist.stack[0].length;
+      this.hist.stack.shift();
+      this.hist.idx--;
+    }
+    this._rev++;
     this.emitHistory();
     this.autosaveFn();
     if (!initial) this.emit('change', { project: this.P });
@@ -292,8 +391,13 @@ export class Designer {
     this.P.assets = Array.isArray(o.assets) ? o.assets : [];
     if (o.template !== undefined) this.P.template = o.template; else delete this.P.template;
     if (o.theme !== undefined) this.P.theme = o.theme; else delete this.P.theme;
-    this.pageIdx = Math.min(this.pageIdx, this.P.pages.length - 1);
-    this.sel = this.sel.filter(id => this.elementById(id));
+    if (o.preset !== undefined) this.P.preset = o.preset;
+    if (o.docOptions !== undefined) this.P.docOptions = o.docOptions;
+    // P1-24: undo restores the page (and selection) the snapshot was
+    // taken on — it used to only clamp the current page.
+    this.pageIdx = Math.max(0, Math.min(o.pageIdx ?? this.pageIdx, this.P.pages.length - 1));
+    this.sel = Array.isArray(o.sel) ? o.sel.filter(id => this.elementById(id)) : this.sel.filter(id => this.elementById(id));
+    this._rev++;
     this.fullRefresh(); this.autosaveFn();
   }
   undo() { if (this.hist.idx > 0) { this.hist.idx--; this.restore(this.hist.stack[this.hist.idx]); this.emitHistory(); } }
@@ -308,20 +412,31 @@ export class Designer {
     try {
       const r = buildDoc(this.P, this.P.data);
       this.doc = r.doc; this.measured = r.measured;
+      this._lastRenderError = null;
+      if (r.warnings.length) this.emit('toast', { message: r.warnings.join(' · ') });
       this.stage.show(this.doc, { page: this.pageIdx });
       this.stage.clearError();
       this.stage.ensureOverlay();
       this.drawOverlay();
-      this.emit('status', { text: `${this.P.name} · page ${this.pageIdx + 1}/${this.P.pages.length} · ${this.P.width.toFixed(0)}×${this.P.height.toFixed(0)} px · ${this.cur().elements.length} objects` });
-      this.emit('render', { page: this.pageIdx, pageCount: this.P.pages.length, selection: [...this.sel] });
-    } catch (e) { this.stage.error(e); }
+      this.emit('status', { text: `${this.P.name} · page ${this.pageIdx + 1}/${this.doc.pages.length} · ${this.P.width.toFixed(0)}×${this.P.height.toFixed(0)} px · ${this.cur().elements.length} objects${r.overflowed ? ' · OVERFLOWED' : ''}` });
+      this.emit('render', { page: this.pageIdx, pageCount: this.doc.pages.length, selection: [...this.sel] });
+    } catch (e) {
+      // P1-23: a failed run must not leave the previous successful
+      // document in place — exports would silently ship stale output.
+      this.doc = null; this.measured = {};
+      this._lastRenderError = e;
+      this.stage.error(e);
+    }
   }
   fullRefresh() {
     this.renderNow();
     this.emit('change', { project: this.P });
     this.emitHistory();
   }
-  getDoc() { return this.doc || buildDoc(this.P, this.P.data).doc; }
+  getDoc() {
+    if (this._lastRenderError || !this.doc) throw new Error('No successful render yet — fix the error shown in the banner before exporting.');
+    return this.doc;
+  }
   getPage() { return this.pageIdx; }
 
   // ---- selection -----------------------------------------------------------------------------
@@ -401,13 +516,25 @@ export class Designer {
     this.select([e.id]); this.schedule();
     return e;
   }
-  /** Add an image from a File (decodes it to size it, capped at 420px).
-   *  `at` is an optional {x, y} page point to centre on (palette drop). */
+  /** Add an image from a File (PNG/JPEG only, ≤8 MB, downscaled to
+   *  2048px on a side — P1-25). Decodes it to size it, capped at 420px
+   *  on the page. `at` is an optional {x, y} page point to centre on
+   *  (palette drop). Throws a user-facing Error when the file is not a
+   *  supported image or cannot be decoded. */
   async addImageFile(file, at) {
-    const dataURL = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
-    const img = new Image(); img.src = dataURL; await img.decode();
-    const s = Math.min(1, 420 / img.width, 420 / img.height);
-    return this.addImage(dataURL, file.name.replace(/\.[^.]+$/, ''), round(img.width * s), round(img.height * s), at);
+    validateImageFile(file);
+    let dataURL;
+    try {
+      dataURL = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the image file.')); r.readAsDataURL(file); });
+    } catch (e) { throw new Error(e.message || 'Could not read the image file.'); }
+    let img;
+    try {
+      img = new Image(); img.src = dataURL; await img.decode();
+    } catch { throw new Error('Could not decode that image file — it may be corrupt or an unsupported format.'); }
+    const down = await downscaleDataUrl(dataURL, img.naturalWidth || img.width, img.naturalHeight || img.height).catch(() => ({ src: dataURL, w: img.width, h: img.height }));
+    const w = down.w || img.width, h = down.h || img.height;
+    const s = Math.min(1, 420 / w, 420 / h);
+    return this.addImage(down.src, file.name.replace(/\.[^.]+$/, ''), round(w * s), round(h * s), at);
   }
   /** Add an image from a data URL with explicit size. */
   addImage(dataURL, name, w, h, at) {
@@ -440,14 +567,17 @@ export class Designer {
     this.commit(); this.select(copies.map(c => c.id)); this.schedule();
   }
   order(kind) {
+    const ALIASES = { forward: 'up', backward: 'down' };
+    const k = ALIASES[kind] ?? kind;
+    if (!['front', 'back', 'up', 'down'].includes(k)) throw new Error(`order: unknown kind "${kind}". Expected front | back | up (forward) | down (backward)`);
     const els = this.cur().elements, ids = this.sel;
     const picked = els.filter(e => ids.includes(e.id)), rest = els.filter(e => !ids.includes(e.id));
-    if (kind === 'front') this.cur().elements = [...rest, ...picked];
-    else if (kind === 'back') this.cur().elements = [...picked, ...rest];
+    if (k === 'front') this.cur().elements = [...rest, ...picked];
+    else if (k === 'back') this.cur().elements = [...picked, ...rest];
     else {
       const idx = els.findIndex(e => ids.includes(e.id)), last = els.length - 1 - [...els].reverse().findIndex(e => ids.includes(e.id));
-      if (kind === 'up' && last < els.length - 1) { const [n] = els.splice(last + 1, 1); els.splice(idx, 0, n); }
-      if (kind === 'down' && idx > 0) { const [n] = els.splice(idx - 1, 1); els.splice(last, 0, n); }
+      if (k === 'up' && last < els.length - 1) { const [n] = els.splice(last + 1, 1); els.splice(idx, 0, n); }
+      if (k === 'down' && idx > 0) { const [n] = els.splice(idx - 1, 1); els.splice(last, 0, n); }
     }
     this.commit(); this.schedule();
   }
@@ -462,16 +592,19 @@ export class Designer {
     this.commit(); this.schedule();
   }
   align(how) {
+    const ALIASES = { center: 'hcenter', middle: 'vcenter' };
+    const h = ALIASES[how] ?? how;
+    if (!['left', 'hcenter', 'right', 'top', 'vcenter', 'bottom'].includes(h)) throw new Error(`align: unknown alignment "${how}". Expected left | center (hcenter) | right | top | middle (vcenter) | bottom`);
     const els = this.selectedElements(); if (!els.length) return;
     const box = els.length > 1 ? this.groupBox(els) : { x0: 0, y0: 0, x1: this.P.width, y1: this.P.height };
     for (const e of els) {
       const b = this.boundsOf(e);
-      if (how === 'left') e.x = round(box.x0 + (e.x - b.x));
-      if (how === 'hcenter') e.x = round((box.x0 + box.x1) / 2 - b.w / 2);
-      if (how === 'right') e.x = round(box.x1 - b.w);
-      if (how === 'top') e.y = round(box.y0);
-      if (how === 'vcenter') e.y = round((box.y0 + box.y1) / 2 - b.h / 2);
-      if (how === 'bottom') e.y = round(box.y1 - b.h);
+      if (h === 'left') e.x = round(box.x0 + (e.x - b.x));
+      if (h === 'hcenter') e.x = round((box.x0 + box.x1) / 2 - b.w / 2);
+      if (h === 'right') e.x = round(box.x1 - b.w);
+      if (h === 'top') e.y = round(box.y0);
+      if (h === 'vcenter') e.y = round((box.y0 + box.y1) / 2 - b.h / 2);
+      if (h === 'bottom') e.y = round(box.y1 - b.h);
     }
     this.commit(); this.schedule();
   }
@@ -494,8 +627,20 @@ export class Designer {
   toPDF() { return pdfBytes(buildDoc(this.P, this.P.data).doc); }
   toSVG(page = this.pageIdx, { live = false } = {}) { return svgBytes(buildDoc(this.P, this.P.data).doc, page, { live }); }
   toSVGs({ live = false } = {}) { return svgsBytes(buildDoc(this.P, this.P.data).doc, { live }); }
+  /** Pages thumbnails, cached per project revision (P1-28): a plain
+   *  toSVGs() is a second full buildDoc + serialise of every page, and
+   *  the Pages tab used to pay it on every single change. */
+  toSVGsCached({ live = false } = {}) {
+    if (this._svgCache && this._svgCache.rev === this._rev && this._svgCache.live === live) return this._svgCache.svgs;
+    const svgs = this.toSVGs({ live });
+    this._svgCache = { rev: this._rev, live, svgs };
+    return svgs;
+  }
   toPNG(page = this.pageIdx, scale = 2) { return pngBytes(buildDoc(this.P, this.P.data).doc, page, scale); }
-  toTemplateModule() { return toTemplateModule(this.P, this.P.data, this.measured); }
+  /** Re-measures from a fresh buildDoc first (P1-22): the stored
+   *  `measured` is from the last rAF render and can be stale if this is
+   *  called synchronously after an edit. */
+  toTemplateModule() { const { measured } = buildDoc(this.P, this.P.data); return toTemplateModule(this.P, this.P.data, measured); }
   toSvgTemplates() { return toSvgTemplates(this.P, this.P.data); }
   toProjectJSON() { return this.toJSON(); }
 
@@ -733,12 +878,23 @@ export class Designer {
         if (ev.key === 'ArrowUp') e.y -= d;
         if (ev.key === 'ArrowDown') e.y += d;
       }
-      this.commit(); this.schedule();
+      // P1-24: coalesce consecutive arrow-key nudges into one history
+      // entry — nudging 20 times used to burn 20 of the 80 slots.
+      const idsKey = [...this.sel].sort().join(',');
+      const now = Date.now();
+      const coalesce = this._lastNudge && now - this._lastNudge.at < 1000 && this._lastNudge.ids === idsKey;
+      this._lastNudge = { at: now, ids: idsKey };
+      this.commit(false, { replace: coalesce });
+      this.schedule();
     }
   }
 
   onPaste(ev) {
     const f = [...(ev.clipboardData?.files || [])].find(x => x.type.startsWith('image/'));
-    if (f && !/^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) { ev.preventDefault(); this.addImageFile(f); }
+    if (f && !/^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) {
+      ev.preventDefault();
+      // P1-25: decode/validation failures used to be unhandled rejections.
+      this.addImageFile(f).catch((e) => this.emit('toast', { message: e.message }));
+    }
   }
 }

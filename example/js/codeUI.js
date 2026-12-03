@@ -25,6 +25,7 @@ export function mountCodeUI(studio, els) {
   left.append(h('div', { class: 'editor-wrap' },
     h('div', { class: 'editor-title' }, h('span', { id: 'codeLabel' }, 'Template module'), h('span', { class: 'grow' }), h('span', { style: { width: '210px' } }, sel),
       h('button', { onclick: () => code.loadSkeleton() }, 'New'), h('button', { onclick: () => code.run(), title: 'Ctrl+Enter' }, '▶ Run')),
+    h('p', { class: 'hint', style: { padding: '6px 10px 0' } }, 'Template modules run as JavaScript in this page, with the studio’s full privileges (localStorage, network). Only run modules you trust — a downloaded or shared .js template can read or change anything the studio can. Sandboxed execution (iframe/worker) is a planned follow-up; see the README.'),
     ed.el));
   const body = h('div');
   let t = 'data';

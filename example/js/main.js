@@ -43,10 +43,15 @@ function openDrawer(which) {
 }
 function closeDrawers() { openDrawer(null); }
 if (backdrop) backdrop.onclick = closeDrawers;
+// P1-27: Esc closes the mobile drawers (and returns focus to the toggle
+// that opened them is left to the browser — the drawers are not modal).
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && (left.classList.contains('open') || right.classList.contains('open'))) closeDrawers();
+});
 const toggleLeft = $('#toggleLeft'), toggleRight = $('#toggleRight');
 function syncToggleState() {
-  if (toggleLeft) toggleLeft.classList.toggle('off', studioEl.classList.contains('hide-left'));
-  if (toggleRight) toggleRight.classList.toggle('off', studioEl.classList.contains('hide-right'));
+  if (toggleLeft) { toggleLeft.classList.toggle('off', studioEl.classList.contains('hide-left')); toggleLeft.setAttribute('aria-expanded', String(!studioEl.classList.contains('hide-left'))); toggleLeft.setAttribute('aria-pressed', String(!studioEl.classList.contains('hide-left'))); }
+  if (toggleRight) { toggleRight.classList.toggle('off', studioEl.classList.contains('hide-right')); toggleRight.setAttribute('aria-expanded', String(!studioEl.classList.contains('hide-right'))); toggleRight.setAttribute('aria-pressed', String(!studioEl.classList.contains('hide-right'))); }
 }
 /** The top-bar panel toggles: on mobile they open the slide-over drawer,
  *  on desktop they collapse / show the panel (hide-left / hide-right). */
@@ -56,8 +61,8 @@ function togglePanel(which) {
   studioEl.classList.toggle(which === 'left' ? 'hide-left' : 'hide-right');
   syncToggleState();
 }
-if (toggleLeft) { toggleLeft.append(ic('panelLeft')); toggleLeft.onclick = () => togglePanel('left'); }
-if (toggleRight) { toggleRight.append(ic('panelRight')); toggleRight.onclick = () => togglePanel('right'); }
+if (toggleLeft) { toggleLeft.append(ic('panelLeft')); toggleLeft.setAttribute('aria-label', 'Toggle left panel'); toggleLeft.onclick = () => togglePanel('left'); }
+if (toggleRight) { toggleRight.append(ic('panelRight')); toggleRight.setAttribute('aria-label', 'Toggle right panel'); toggleRight.onclick = () => togglePanel('right'); }
 
 // ---- draggable panel widths (desktop) ----
 // A thin handle on the inner border of each side panel; dragging it sets
@@ -71,7 +76,20 @@ function makeDragHandle(side) {
   const varName = side === 'left' ? '--left-w' : '--right-w';
   const [lo, hi] = side === 'left' ? [220, 560] : [240, 520];
   const collapsedClass = side === 'left' ? 'hide-left' : 'hide-right';
-  const handle = h('div', { class: `drag-handle ${side}`, title: side === 'left' ? 'Drag to resize the left panel' : 'Drag to resize the right panel', 'aria-hidden': 'true' });
+  const handle = h('div', { class: `drag-handle ${side}`, title: side === 'left' ? 'Drag to resize the left panel' : 'Drag to resize the right panel',
+    role: 'slider', tabindex: '0', 'aria-label': side === 'left' ? 'Resize left panel' : 'Resize right panel', 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': side === 'left' ? 320 : 340 });
+  // P1-27: the handle is keyboard-operable — ArrowLeft/Right resize by
+  // 20 px (the drag itself is mouse-only, and there was no alternative).
+  handle.addEventListener('keydown', (e) => {
+    if (isMobile() || studioEl.classList.contains(collapsedClass)) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const dir = side === 'left' ? 1 : -1;
+    const cur = panelEl.getBoundingClientRect().width;
+    const next = Math.min(hi, Math.max(lo, cur + (e.key === 'ArrowRight' ? dir : -dir) * 20));
+    studioEl.style.setProperty(varName, next + 'px');
+    handle.setAttribute('aria-valuenow', String(Math.round(next)));
+  });
   handle.addEventListener('pointerdown', (e) => {
     if (isMobile()) return;
     if (studioEl.classList.contains(collapsedClass)) return;
@@ -154,6 +172,7 @@ function mountMode(id) {
 // ---- studio events -> shell ----
 studio.on('mode', ({ mode }) => mountMode(mode));
 studio.on('change', () => syncDocName());
+studio.on('error', ({ error }) => { const msg = error?.message || String(error); toast('Error: ' + msg, 4000); });
 studio.on('page', ({ page, pageCount }) => { $('#pageLabel').textContent = `${page + 1} / ${pageCount}`; });
 studio.on('zoom', ({ zoom }) => { $('#zoomLabel').textContent = Math.round(zoom * 100) + '%'; });
 studio.on('view', ({ view }) => {

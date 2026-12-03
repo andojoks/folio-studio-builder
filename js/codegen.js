@@ -1,15 +1,35 @@
 // Generate Folio template modules and SVG templates from a designer project.
 import { buildDoc, polyPoints, dashArr } from './model.js';
+import { FILTERS } from '@andojoks/folio-studio-js';
 
 const q = (s) => JSON.stringify(s);
 const n2 = (n) => +(+n).toFixed(2);
 const acc = (path) => 'd' + [...path.matchAll(/([^.[\]]+)|\[(\d+)\]/g)].map(m => m[2] !== undefined ? `?.[${m[2]}]` : `?.${m[1]}`).join('');
+/** Render one filter in generated JS. Mirrors FILTERS in the engine
+ *  (bind.js) and model.js bindText — every filter the Designer previews
+ *  must also be generated (P1-22: `title` used to preview title-cased
+ *  but export raw). Unknown filters are left as the plain value. */
+function filterExpr(ex, name, args) {
+  switch (name) {
+    case 'upper': return `String(${ex}).toUpperCase()`;
+    case 'lower': return `String(${ex}).toLowerCase()`;
+    case 'title': return `String(${ex}).replace(/\\b\\w/g, c => c.toUpperCase())`;
+    case 'fixed': return `Number(${ex}).toFixed(${+args[0] || 2})`;
+    case 'number': return `Number(${ex}).toLocaleString('en-US')`;
+    case 'currency': return `Number(${ex}).toLocaleString('en-US', { style: 'currency', currency: ${q(args[0] || 'USD')} })`;
+    case 'date': return `new Date(${ex}).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })`;
+    default: return ex;
+  }
+}
 function tpl(str) {
   if (!/\{\{/.test(str)) return q(str);
   const body = str.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${')
     .replace(/\{\{\s*([^}|]+?)\s*(?:\|\s*([^}]+?))?\s*\}\}/g, (m, p, f) => {
       let ex = `(${acc(p.trim())} ?? '')`;
-      for (const part of (f || '').split('|')) { const nm = part.trim().split(/\s+/)[0]; if (nm === 'upper') ex = `String${ex}.toUpperCase()`; else if (nm === 'lower') ex = `String${ex}.toLowerCase()`; }
+      for (const part of (f || '').split('|')) {
+        const [nm, ...a] = part.trim().split(/\s+/);
+        if (nm && FILTERS[nm]) ex = filterExpr(ex, nm, a);
+      }
       return '${' + ex + '}';
     });
   return '`' + body + '`';

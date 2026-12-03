@@ -5,7 +5,10 @@
 // URL through, but the PDF path needs the actual bytes (the engine's
 // loadImageBytes throws for remote URLs), so a URL is fetched and stored as
 // a data: URI the moment it enters the gallery.
-const ACCEPTED = ['image/png', 'image/jpeg'];
+//
+// Limits (shared with the Designer's addImageFile, js/image-validation.js):
+// PNG/JPEG only, ≤8 MB, downscaled to 2048 px on a side at ingest.
+import { validateImageFile, validateImageBlob, downscaleDataUrl } from '../../js/app.js';
 const uid = () => 'a' + Math.random().toString(36).slice(2, 10);
 
 export function isImageDataUrl(s) {
@@ -46,10 +49,10 @@ const dimensions = (src) => new Promise((res, rej) => {
 
 /** Ingest an uploaded file. Returns { src, w, h } with src a data: URI. */
 export async function ingestFile(file) {
-  if (!file || !ACCEPTED.includes(file.type)) throw new Error('Only PNG and JPEG images are supported.');
+  validateImageFile(file);
   const src = await readAsDataUrl(file);
   const { w, h } = await dimensions(src);
-  return { src, w, h };
+  return downscaleDataUrl(src, w, h);
 }
 
 /** Ingest an external image URL (fetched and embedded as a data: URI).
@@ -65,10 +68,10 @@ export async function ingestUrl(url) {
   }
   if (!res.ok) throw new Error(`That URL returned ${res.status}. Try downloading the image and uploading it instead.`);
   const blob = await res.blob();
-  if (!ACCEPTED.includes(blob.type)) throw new Error('That URL is not a PNG or JPEG image.');
+  validateImageBlob(blob);
   const src = await readAsDataUrl(blob);
   const { w, h } = await dimensions(src);
-  return { src, w, h };
+  return downscaleDataUrl(src, w, h);
 }
 
 /**

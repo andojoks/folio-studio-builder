@@ -51,15 +51,27 @@ export function createCodeEditor({ language = 'js', value = '', oninput, onkeydo
   const highlight = HIGHLIGHT[language] || highlightJS;
   const view = h('code');
   const pre = h('pre', { class: 'code-view', 'aria-hidden': 'true' }, view);
-  const input = h('textarea', { class: 'code-input', spellcheck: false, value });
+  const input = h('textarea', { class: 'code-input', spellcheck: false, value, 'aria-label': 'Code editor' });
   const gutterInner = h('div', { class: 'code-gutter-inner' });
   const gutter = h('div', { class: 'code-gutter', 'aria-hidden': 'true' }, gutterInner);
   const stack = h('div', { class: 'code-stack' }, pre, input);
   const body = h('div', { class: 'code-body' }, stack);
   const el = h('div', { class: 'code-editor' }, gutter, body);
 
+  // P1-28: re-highlighting the whole file synchronously on every
+  // keystroke is janky for a large SVG/JS file. Small files highlight
+  // immediately; large ones (>20 KB) debounce 150 ms.
+  let renderTimer = 0;
   const render = () => {
     const v = input.value;
+    if (v.length > 20000) {
+      clearTimeout(renderTimer);
+      renderTimer = setTimeout(() => renderNow(v), 150);
+      return;
+    }
+    renderNow(v);
+  };
+  const renderNow = (v) => {
     // A trailing newline keeps the highlight layer at least as tall as the
     // textarea's content (so the last line always has height).
     view.innerHTML = highlight(v) + '\n';

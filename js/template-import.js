@@ -310,7 +310,7 @@ function paintFor(fill, defs) {
 }
 /** Designer strokes are flat colours; a gradient stroke is approximated by
  *  the stop nearest the middle. Returns null for no stroke. */
-function strokeFor(el, defs) {
+function strokeFor(el, defs, ctx) {
   const a = el.attrs;
   if (!a.stroke || a.stroke === 'none') return null;
   let color = a.stroke;
@@ -318,6 +318,7 @@ function strokeFor(el, defs) {
   if (m) {
     const def = defs.get(m[1]);
     color = def && (def.kind === 'linear' || def.kind === 'radial') ? midStopColor(def.stops) : '#000000';
+    if (ctx?.stats && def && (def.kind === 'linear' || def.kind === 'radial')) ctx.stats.gradientStrokes = (ctx.stats.gradientStrokes || 0) + 1;
   }
   const width = num(a['stroke-width'], 1);
   if (width <= 0) return null;
@@ -334,7 +335,7 @@ function convertRect(el, m, ctx) {
   const { m: mm, rotate } = decompose(m);
   const x = num(a.x), y = num(a.y), w = num(a.width), h = num(a.height);
   const box = bboxOf([[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => applyPoint(mm, px, py)));
-  return newElement('rect', { x: box.x, y: box.y, w: box.w, h: box.h, fill: fill || null, stroke: strokeFor(el, ctx.defs), radius: num(a.rx, 0), opacity: opOf(el), rotate });
+  return newElement('rect', { x: box.x, y: box.y, w: box.w, h: box.h, fill: fill || null, stroke: strokeFor(el, ctx.defs, ctx), radius: num(a.rx, 0), opacity: opOf(el), rotate });
 }
 function convertEllipse(el, m, ctx, isCircle) {
   const a = el.attrs;
@@ -344,7 +345,7 @@ function convertEllipse(el, m, ctx, isCircle) {
   const rx = isCircle ? num(a.r) : num(a.rx), ry = isCircle ? num(a.r) : num(a.ry);
   const [px, py] = applyPoint(mm, num(a.cx), num(a.cy));
   const w = rx * 2 * Math.hypot(mm.a, mm.b), h = ry * 2 * Math.hypot(mm.c, mm.d);
-  return newElement('ellipse', { x: r2(px - w / 2), y: r2(py - h / 2), w: r2(w), h: r2(h), fill: fill || null, stroke: strokeFor(el, ctx.defs), opacity: opOf(el), rotate });
+  return newElement('ellipse', { x: r2(px - w / 2), y: r2(py - h / 2), w: r2(w), h: r2(h), fill: fill || null, stroke: strokeFor(el, ctx.defs, ctx), opacity: opOf(el), rotate });
 }
 function convertLine(el, m, ctx) {
   const a = el.attrs;
@@ -352,7 +353,7 @@ function convertLine(el, m, ctx) {
   const [x1, y1] = applyPoint(mm, num(a.x1), num(a.y1));
   const [x2, y2] = applyPoint(mm, num(a.x2), num(a.y2));
   if (Math.abs(y2 - y1) > 0.01) { drop(ctx, 'non-horizontal-line'); return null; }
-  return newElement('line', { x: r2(Math.min(x1, x2)), y: r2(y1), w: r2(Math.abs(x2 - x1)), stroke: strokeFor(el, ctx.defs) || { color: '#000000', width: 1, dash: '' }, opacity: opOf(el), rotate });
+  return newElement('line', { x: r2(Math.min(x1, x2)), y: r2(y1), w: r2(Math.abs(x2 - x1)), stroke: strokeFor(el, ctx.defs, ctx) || { color: '#000000', width: 1, dash: '' }, opacity: opOf(el), rotate });
 }
 function convertPolygon(el, m, ctx) {
   const a = el.attrs;
@@ -367,7 +368,7 @@ function convertPolygon(el, m, ctx) {
   if (box.w < 0.01 || box.h < 0.01) { drop(ctx, 'degenerate-shape'); return null; }
   return newElement('polygon', { x: box.x, y: box.y, w: box.w, h: box.h, ow: box.w, oh: box.h,
     points: pts.map(([px, py]) => [r2(px - box.x), r2(py - box.y)]),
-    fill: fill || null, stroke: strokeFor(el, ctx.defs), opacity: opOf(el), rotate });
+    fill: fill || null, stroke: strokeFor(el, ctx.defs, ctx), opacity: opOf(el), rotate });
 }
 function convertPath(el, m, ctx) {
   const a = el.attrs;
@@ -385,7 +386,7 @@ function convertPath(el, m, ctx) {
   const local = transformPath(t.d, { a: 1, b: 0, c: 0, d: 1, e: -t.bbox.x, f: -t.bbox.y });
   const d = local ? local.d : t.d;
   return newElement('path', { x: t.bbox.x, y: t.bbox.y, w: t.bbox.w, h: t.bbox.h, ow: t.bbox.w, oh: t.bbox.h, d,
-    fill: fill || null, stroke: strokeFor(el, ctx.defs), opacity: opOf(el), rotate });
+    fill: fill || null, stroke: strokeFor(el, ctx.defs, ctx), opacity: opOf(el), rotate });
 }
 function convertImage(el, m, ctx) {
   const a = el.attrs;
@@ -394,6 +395,7 @@ function convertImage(el, m, ctx) {
   const box = bboxOf([[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([px, py]) => applyPoint(mm, px, py)));
   const fit = a.preserveAspectRatio === 'xMidYMid slice' ? 'cover' : a.preserveAspectRatio === 'none' ? 'fill' : 'contain';
   // clip-path is noted but not converted (designer clip is circle/radius only).
+  if (a['clip-path']) drop(ctx, 'clip-path');
   // Keep the {{binding}} when the rendered href is a data value (a logo,
   // photo or signature set from the gallery): a baked data: URI would never
   // update when the data field changes.

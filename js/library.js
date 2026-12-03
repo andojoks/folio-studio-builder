@@ -4,11 +4,16 @@
 // form and the theme controls from the getters below and the 'change' event.
 // Custom themes (the user's own named colour sets, per template) are kept in
 // localStorage under folio.customThemes.v1.
+// Library data and theme overrides are persisted per template in
+// localStorage under folio.library.v1 (P1-10) — they used to be session-only
+// and silently lost on reload. The UI says so; the Designer project is a
+// separate copy (see the README "Library vs Designer data" note).
 import { Folio, registry } from './engine.js';
 import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
 import { debounce, clone } from './util.js';
 
 const CUSTOM_KEY = 'folio.customThemes.v1';
+const LIBRARY_KEY = 'folio.library.v1';
 
 export class Library {
   id = 'library';
@@ -71,6 +76,24 @@ export class Library {
     return true;
   }
 
+  // ---- library data/theme persistence (P1-10) ----
+  _loadLibraryState() {
+    try {
+      if (typeof localStorage === 'undefined') return {};
+      return JSON.parse(localStorage.getItem(LIBRARY_KEY) || '{}') || {};
+    } catch { return {}; }
+  }
+  _persistLibraryState() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const all = this._loadLibraryState();
+      all[this.name] = { data: this.data, themeName: this.themeName, themeOv: this.themeOv };
+      localStorage.setItem(LIBRARY_KEY, JSON.stringify(all));
+    } catch { /* quota — data/theme stay session-only */ }
+  }
+  /** True when the Library has a saved data/theme state for this template. */
+  hasSavedState(name = this.name) { return !!this._loadLibraryState()[name]; }
+
   activate(payload) {
     if (!this.data) this.load(this.name);
     if (payload?.template) this.load(payload.template);
@@ -82,9 +105,12 @@ export class Library {
   load(name) {
     const t = Folio.template(name);
     this.name = name;
-    this.data = clone(t.sample);
-    this.themeName = Object.keys(t.themes || {})[0] || null;
-    this.themeOv = {};
+    // Restore the saved Library data/theme for this template when there
+    // is one; otherwise start from the template's sample data.
+    const saved = this._loadLibraryState()[name];
+    this.data = saved?.data ? clone(saved.data) : clone(t.sample);
+    this.themeName = saved?.themeName ?? (Object.keys(t.themes || {})[0] || null);
+    this.themeOv = saved?.themeOv ? { ...saved.themeOv } : {};
   }
   selectTemplate(name) {
     this.load(name);
@@ -98,15 +124,26 @@ export class Library {
   getTemplate(name) { return Folio.template(name); }
   getName() { return this.name; }
   getData() { return this.data; }
-  setData(data) { this.data = data; this.refresh(); }
-  touch() { this.refresh(); }
-  resetData() { this.load(this.name); this.refreshNow(); }
+  setData(data) { this.data = data; this._persistLibraryState(); this.refresh(); }
+  touch() { this._persistLibraryState(); this.refresh(); }
+  resetData() {
+    // Reset means back to the template's sample data — clear the saved
+    // Library state first, or load() would restore it straight back.
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const all = this._loadLibraryState();
+        delete all[this.name];
+        localStorage.setItem(LIBRARY_KEY, JSON.stringify(all));
+      }
+    } catch { /* ignore */ }
+    this.load(this.name); this.refreshNow();
+  }
   getThemeName() { return this.themeName; }
   getThemeOverrides() { return { ...this.themeOv }; }
   /** Accept a preset or a custom theme name; an unknown name is ignored. */
   setTheme(name) {
     if (!this.themeObject(this.name, name)) return;
-    this.themeName = name; this.themeOv = {}; this.refreshNow();
+    this.themeName = name; this.themeOv = {}; this._persistLibraryState(); this.refreshNow();
   }
   setThemeOverride(key, value) {
     if (this.isCustomTheme(this.themeName)) {
@@ -117,9 +154,10 @@ export class Library {
     } else {
       this.themeOv[key] = value;
     }
+    this._persistLibraryState();
     this.refresh();
   }
-  resetTheme() { this.themeOv = {}; this.refreshNow(); }
+  resetTheme() { this.themeOv = {}; this._persistLibraryState(); this.refreshNow(); }
 
   /** The current template as a payload other modes understand:
    *  { template, data, theme } with the theme merged (preset/custom + overrides). */

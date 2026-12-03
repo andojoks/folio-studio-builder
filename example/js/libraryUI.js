@@ -1,6 +1,7 @@
 // Library UI for the example: template gallery + data/theme/export tabs.
 // Driven entirely by the headless Library controller (studio.library).
 import { h, clear, section, tabs, btn, row, dataForm, debounce, colorInput, toast, selectInput } from './ui.js';
+import { sanitizeSvg } from '../../js/app.js';
 import { exportPanel } from './exportUI.js';
 import { ingestFile, ingestUrl, makeAsset, nameFromUrl, assetFormOpts } from './assets.js';
 
@@ -20,11 +21,11 @@ export function mountLibraryUI(studio, els) {
     clear(cards);
     for (const t of lib.getTemplates()) {
       const th = h('div', { class: 'thumb' }, thumbs.has(t.name) ? '' : h('span', { class: 'ph' }, 'Rendering…'));
-      if (thumbs.has(t.name)) th.innerHTML = thumbs.get(t.name);
+      if (thumbs.has(t.name)) th.innerHTML = sanitizeSvg(thumbs.get(t.name));
       cards.append(h('button', { class: 'card' + (t.name === lib.getName() ? ' on' : ''), onclick: () => { lib.selectTemplate(t.name); drawCards(); drawRight(); } },
         th, h('div', { class: 'meta' }, h('b', null, t.title), h('span', null, t.description))));
       if (!thumbs.has(t.name)) setTimeout(() => {
-        try { const svg = lib.templateSVG(t.name); thumbs.set(t.name, svg); th.innerHTML = svg; }
+        try { const svg = lib.templateSVG(t.name); thumbs.set(t.name, svg); th.innerHTML = sanitizeSvg(svg); }
         catch (e) { th.textContent = 'preview failed'; }
       }, 30);
     }
@@ -39,6 +40,7 @@ export function mountLibraryUI(studio, els) {
     if (tab === 'data') {
       body.append(h('div', { class: 'p-body' },
         h('p', { class: 'hint' }, `Every field of the “${t.title}” template. Changes render instantly; nothing is uploaded anywhere.`),
+        h('p', { class: 'hint' }, 'Library data is saved in this browser per template, so it survives a reload. It is a separate copy from the Designer’s data — opening this template in the Designer copies the data over once; later edits in either place do not sync back.'),
         dataForm(lib.getData(), () => lib.touch(), assetFormOpts(studio)),
         h('div', { class: 'btns' }, btn('Reset to sample data', () => { lib.resetData(); drawBody(); }, 'sm'))));
     } else if (tab === 'assets') {
@@ -126,7 +128,13 @@ export function mountLibraryUI(studio, els) {
   };
   drawRight();
 
-  on('change', () => { drawCards(); drawRight(); });
+  on('change', () => {
+    drawCards();
+    // P1-26: never rebuild the right panel while the user is typing in
+    // it — the rebuild destroys the focused input. (Code/SVG UIs already
+    // guard the same way; Library and the Designer inspector did not.)
+    if (!right.contains(document.activeElement)) drawRight();
+  });
 
   drawCards();
   return () => { for (const [ev, cb] of subs) studio.off(ev, cb); };

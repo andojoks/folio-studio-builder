@@ -3,8 +3,8 @@
 // headless Designer controller (studio.designer) and its events. Nothing here
 // touches the engine or the core internals — every operation goes through the
 // controller's public API.
-import { h, clear, section, tabs, panelTabs, btn, iconBtn, ic, row, selectInput, toast, download, pickFile, clone, toHex6, dataForm, galleryPickerEl } from './ui.js';
-import { filterElements, groupElements } from '../../js/app.js';
+import { h, clear, section, tabs, panelTabs, btn, iconBtn, ic, row, selectInput, toast, download, pickFile, clone, toHex6, dataForm, galleryPickerEl, debounce } from './ui.js';
+import { filterElements, groupElements, sanitizeSvg } from '../../js/app.js';
 import { exportPanel } from './exportUI.js';
 import { assetFormOpts } from './assets.js';
 
@@ -249,16 +249,36 @@ export function mountDesignerUI(studio, els) {
       h('p', { class: 'hint' }, 'Units are CSS px (96 per inch). All pages share this size.')));
     const pg = d.pages[d.pageIndex];
     root.append(section('Background', paintEditor('Background', () => pg.background, (v) => { d.setPageBackground(v); })));
+    // Document options (presets + overrides, stored on the project so
+    // they persist in the project JSON / Spec — see js/doc-options.js).
+    // The preset picker and the pagination toggle live here, in the
+    // Project tab's document settings.
+    const presetSel = selectInput(d.getPreset(), [['strict', 'Strict (production default)'], ['lenient', 'Lenient'], ['single-page', 'Single-page'], ['draft', 'Draft']], (v) => { d.setPreset(v); buildInspector(); });
+    const opts = d.getDocOptions();
+    const optSel = (key, choices) => selectInput(opts[key] ?? '', [['', `Preset default`], ...choices], (v) => { d.setDocOption(key, v || undefined); buildInspector(); });
+    root.append(section('Document',
+      row('Preset', presetSel),
+      h('p', { class: 'hint' }, 'Strict: overflow and missing data fail loudly. Single-page: the document must fit one page (certificates, ID cards). Draft: clip silently. An option below overrides the preset.'),
+      row('Pagination', optSel('pagination', [['auto', 'Auto — continue onto new pages'], ['off', 'Off — no automatic pagination']])),
+      row('On overflow', optSel('onOverflow', [['error', 'Error — fail loudly'], ['warn', 'Warn — render what fits'], ['clip', 'Clip silently']])),
+      row('Validation', optSel('validation', [['strict', 'Strict — missing/null/NaN data throws'], ['lenient', 'Lenient — coerce to empty with a warning']])),
+      row('Missing font', optSel('missingFont', [['error', 'Error — throw'], ['warn', 'Warn — fall back to Poppins']])),
+      Object.keys(opts).length ? h('div', { class: 'btns' }, btn('Reset overrides to preset', () => { for (const k of Object.keys(d.getDocOptions())) d.setDocOption(k, undefined); buildInspector(); }, 'sm')) : null));
     const fl = h('div');
     const drawFonts = () => { clear(fl); fl.append(h('p', { class: 'hint' }, d.fontFamilies().join(' · '))); };
     drawFonts();
+    // The family name is an inline field, not a prompt() — the browser
+    // auto-dismisses blocking dialogs in some contexts (the same hazard
+    // that forced the custom-theme-delete fix).
+    const famInput = h('input', { type: 'text', placeholder: 'Family name…', 'aria-label': 'Font family name' });
     root.append(section('Fonts', fl, h('div', { class: 'btns' }, btn('Add font file (.ttf)…', async () => {
       const r = await pickFile('.ttf,.otf', 'buffer'); if (!r) return;
-      const fam = prompt('Family name for this font:', r.file.name.replace(/\.[^.]+$/, '').replace(/[-_](Regular|Bold|Italic|Light|Medium).*$/i, ''));
-      if (!fam) return;
+      famInput.value = famInput.value.trim() || r.file.name.replace(/\.[^.]+$/, '').replace(/[-_](Regular|Bold|Italic|Light|Medium).*$/i, '');
+      const fam = famInput.value.trim();
+      if (!fam) { toast('Enter a family name first.', 3000); return; }
       try { const bytes = new Uint8Array(r.data); const f = d.addFont(fam, bytes); toast(`Added ${fam} (${f.weight}${f.style === 'italic' ? ' italic' : ''})`); drawFonts(); d.touch(); }
       catch (e) { toast('Font error: ' + e.message, 4000); }
-    }, 'sm')), h('p', { class: 'hint' }, 'Custom fonts are embedded in saved projects and in exported PDFs (as subsets).')));
+    }, 'sm'), famInput), h('p', { class: 'hint' }, 'Custom fonts are embedded in saved projects and in exported PDFs (as subsets).')));
     return root;
   }
   function multiInspector() {
@@ -270,9 +290,13 @@ export function mountDesignerUI(studio, els) {
   function dataTab() {
     // The template data as real labelled inputs (not raw JSON) — the same
     // dataForm the Library uses. Edits re-render live; nothing is uploaded.
+    // P1-10: edits are committed (debounced) so they autosave — they used
+    // to be lost on tab close. Library data and Designer data are separate
+    // copies: editing here does not change the Library, and vice versa.
     return h('div', null, section('Sample data',
       h('p', { class: 'hint' }, 'Placeholders like ', h('code', null, '{{name}}'), ' in text, ', h('code', null, '{{photo}}'), ' in images and “rows from data” in tables read from these fields. They are saved as the template’s sample data.'),
-      dataForm(d.getData(), () => d.touch(), assetFormOpts(studio))));
+      h('p', { class: 'hint' }, 'This data lives in the Designer project only — the Library keeps its own copy, so changes here do not carry back to the Library (and Library edits do not overwrite this).'),
+      dataForm(d.getData(), () => { d.touch(); d.scheduleCommit(); }, assetFormOpts(studio))));
   }
   function exportTab() {
     const extras = [
@@ -289,6 +313,10 @@ export function mountDesignerUI(studio, els) {
   function buildInspector() {
     fields = [];
     const body = dom.body; if (!body || !d.project) return;
+    // P1-26 (Designer side): never rebuild the inspector while the user
+    // is typing in the Data tab — the rebuild destroys the focused input.
+    // The data object is mutated in place, so nothing is lost by skipping.
+    if (tab === 'data' && body.contains(document.activeElement)) return;
     clear(body);
     if (tab === 'design') {
       const sel = d.selection;
@@ -337,7 +365,9 @@ export function mountDesignerUI(studio, els) {
             if (def.type === 'image') {
               const r = await pickFile('image/png,image/jpeg');
               if (!r) return;
-              const e = await d.addImageFile(r.file);
+              let e;
+              try { e = await d.addImageFile(r.file); }
+              catch (err) { toast(err.message, 4000); return; }
               const upd = {};
               if (def.defaults?.fit) upd.fit = def.defaults.fit;
               if (def.defaults?.clip !== undefined) upd.clip = def.defaults.clip;
@@ -365,12 +395,25 @@ export function mountDesignerUI(studio, els) {
     clear(box);
     const els = d.elements, sel = d.selection;
     [...els].reverse().forEach((e) => {
-      const row2 = h('div', { class: 'layer' + (sel.includes(e.id) ? ' on' : ''), draggable: 'true' },
+      const row2 = h('div', { class: 'layer' + (sel.includes(e.id) ? ' on' : ''), draggable: 'true', role: 'button', tabindex: '0', 'aria-label': `Layer ${e.name}`,
+        onclick: (ev) => d.select(ev.shiftKey ? (sel.includes(e.id) ? sel.filter(i => i !== e.id) : [...sel, e.id]) : [e.id]) },
         h('span', { class: 'ty' }, ic(LAYER_ICON[e.type] || 'square')),
         h('span', { class: 'nm', title: e.name }, e.name),
-        h('button', { class: e.hidden ? '' : 'on', title: 'Show / hide', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.hidden = !el.hidden; }); d.commit(); d.touch(); } }, ic(e.hidden ? 'eyeOff' : 'eye')),
-        h('button', { class: e.locked ? 'on' : '', title: 'Lock', onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.locked = !el.locked; }); d.commit(); } }, ic(e.locked ? 'lock' : 'unlock')));
-      row2.onclick = (ev) => d.select(ev.shiftKey ? (sel.includes(e.id) ? sel.filter(i => i !== e.id) : [...sel, e.id]) : [e.id]);
+        h('button', { class: e.hidden ? '' : 'on', title: 'Show / hide', 'aria-label': e.hidden ? `Show ${e.name}` : `Hide ${e.name}`, onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.hidden = !el.hidden; }); d.commit(); d.touch(); } }, ic(e.hidden ? 'eyeOff' : 'eye')),
+        h('button', { class: e.locked ? 'on' : '', title: 'Lock', 'aria-label': e.locked ? `Unlock ${e.name}` : `Lock ${e.name}`, onclick: (ev) => { ev.stopPropagation(); d.updateElement(e.id, (el) => { el.locked = !el.locked; }); d.commit(); } }, ic(e.locked ? 'lock' : 'unlock')));
+      // P1-27: layers are keyboard-operable — Enter/Space selects,
+      // Ctrl+ArrowUp/Down reorders (drag is mouse-only).
+      row2.onkeydown = (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); d.select(ev.shiftKey ? (sel.includes(e.id) ? sel.filter(i => i !== e.id) : [...sel, e.id]) : [e.id]); }
+        else if (ev.ctrlKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+          ev.preventDefault();
+          // Layers list is reversed (top/front first); the elements
+          // array runs bottom→top. ArrowUp = towards the front.
+          const arr = d.elements, i = arr.findIndex(x => x.id === e.id);
+          if (ev.key === 'ArrowUp' && i < arr.length - 1) d.reorderElement(e.id, arr[i + 1].id);
+          else if (ev.key === 'ArrowDown' && i > 0) d.reorderElement(e.id, i >= 2 ? arr[i - 2].id : null);
+        }
+      };
       row2.ondragstart = (ev) => ev.dataTransfer.setData('text/plain', e.id);
       row2.ondragover = (ev) => { ev.preventDefault(); row2.classList.add('drop'); };
       row2.ondragleave = () => row2.classList.remove('drop');
@@ -392,7 +435,9 @@ export function mountDesignerUI(studio, els) {
     const box = dom.pages; if (!box || !d.project) return;
     clear(box);
     let svgs = [];
-    try { svgs = d.toSVGs().map(s => s.replace(/^<\?xml[^>]*\?>\s*/, '')); } catch { svgs = []; }
+    // P1-28: cached per project revision — a plain toSVGs() is a second
+    // full buildDoc + serialise of every page, on every change.
+    try { svgs = d.toSVGsCached().map(s => sanitizeSvg(s.replace(/^<\?xml[^>]*\?>\s*/, ''))); } catch { svgs = []; }
     d.pages.forEach((p, i) => {
       const n = p.elements ? p.elements.length : 0;
       const th = h('div', { class: 'thumb' });
@@ -401,9 +446,17 @@ export function mountDesignerUI(studio, els) {
       const card = h('div', {
         class: 'card page-card' + (i === d.pageIndex ? ' on' : ''),
         draggable: 'true',
-        title: `Page ${i + 1} — click to show, drag to reorder`,
+        role: 'button', tabindex: '0', 'aria-label': `Page ${i + 1}, ${n} object${n === 1 ? '' : 's'}${i === d.pageIndex ? ', current' : ''}`,
+        title: `Page ${i + 1} — click to show, drag to reorder (Ctrl+Arrow keys reorder too)`,
         onclick: () => d.setPageIndex(i),
       }, th, h('div', { class: 'meta' }, h('b', null, `Page ${i + 1}`), h('span', null, n === 0 ? 'Empty' : `${n} object${n === 1 ? '' : 's'}`)));
+      // P1-27: pages are keyboard-operable — Enter/Space shows the page,
+      // Ctrl+ArrowLeft/Right moves it.
+      card.onkeydown = (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); d.setPageIndex(i); }
+        else if (ev.ctrlKey && ev.key === 'ArrowLeft' && i > 0) { ev.preventDefault(); d.movePage(i, i - 1); }
+        else if (ev.ctrlKey && ev.key === 'ArrowRight' && i < d.pages.length - 1) { ev.preventDefault(); d.movePage(i, i + 1); }
+      };
       card.ondragstart = (ev) => { ev.dataTransfer.setData('text/plain', String(i)); ev.dataTransfer.effectAllowed = 'move'; card.classList.add('dragging'); };
       card.ondragend = () => card.classList.remove('dragging');
       card.ondragover = (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; card.classList.add('drop'); };
@@ -423,26 +476,78 @@ export function mountDesignerUI(studio, els) {
         btn('Duplicate', () => d.duplicatePage(), 'sm'),
         btn('Delete', () => d.deletePage(), 'sm danger')));
   }
-  function savedMap() { try { return JSON.parse(localStorage.getItem('folio-studio-saved') || '{}'); } catch { return {}; } }
+  // ---- saved designs (example-owned localStorage) ----
+  // P0-9: a corrupt saved-designs map used to return {} silently, so all
+  // saved designs vanished from the list. The raw string is kept aside
+  // under a dated key and the UI says so. Preserved once per session —
+  // the Project tab rebuilds on every change, and stamping a new copy
+  // each time would spam localStorage.
+  let savedCorruptPreserved = false;
+  function savedMap() {
+    try { return { data: JSON.parse(localStorage.getItem('folio-studio-saved') || '{}'), corrupt: false, raw: null }; }
+    catch {
+      const raw = localStorage.getItem('folio-studio-saved') || '';
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      if (!savedCorruptPreserved) {
+        savedCorruptPreserved = true;
+        try { localStorage.setItem(`folio-studio-saved.corrupt-${stamp}`, raw); } catch { /* quota */ }
+      }
+      return { data: {}, corrupt: true, raw, stamp };
+    }
+  }
   function projectSection() {
-    const saved = savedMap(), names = Object.keys(saved);
+    const saved = savedMap(), names = Object.keys(saved.data);
+    const corrupt = d.getCorruptAutosave();
+    // Replace-starter uses a two-step inline confirm, not confirm() —
+    // blocking dialogs are auto-dismissed in some browser contexts.
+    let armReplace = null;
+    const starterSel = selectInput('', [['', 'Choose starter…'], ...d.starterNames.map(k => [k, k])], (v) => {
+      if (!v) return;
+      if (armReplace === v) { d.loadStarter(v); armReplace = null; drawLeftParts(); }
+      else { armReplace = v; toast(`Click “${v}” again to replace the current design.`); starterSel.value = ''; }
+    });
+    // Delete-saved uses a select + a two-step Delete button, not prompt().
+    let delName = '';
+    const delSel = names.length ? selectInput('', [['', 'Delete a saved design…'], ...names.map(n => [n, n])], (v) => { delName = v; }) : null;
+    let armDelete = false;
     return h('div', { class: 'p-body' },
-      row('New from', selectInput('', [['', 'Choose starter…'], ...d.starterNames.map(k => [k, k])], (v) => { if (v && confirm('Replace the current design?')) d.loadStarter(v); })),
+      corrupt ? h('div', { class: 'corrupt-note' },
+        h('b', null, 'Corrupt autosave kept aside.'),
+        h('p', { class: 'hint' }, 'The last autosave could not be read, so the studio started from the certificate starter instead. Autosave is paused until you discard it — nothing will overwrite it.'),
+        h('div', { class: 'btns' }, btn('Discard corrupt autosave', () => { if (d.discardCorruptAutosave()) { toast('Corrupt autosave discarded; autosave resumed.'); drawLeftParts(); } }, 'sm danger'))) : null,
+      saved.corrupt ? h('div', { class: 'corrupt-note' },
+        h('b', null, 'Saved designs could not be read.'),
+        h('p', { class: 'hint' }, 'The saved-designs list in this browser was corrupt and has been kept aside; the list below is empty until you save again.'),
+        h('div', { class: 'btns' }, btn('Clear the corrupt list', () => { try { localStorage.removeItem('folio-studio-saved'); } catch { /* ignore */ } drawLeftParts(); }, 'sm danger'))) : null,
+      row('New from', starterSel),
       h('div', { class: 'btns' },
         btn('Open file…', async () => { const r = await pickFile('.json,application/json', 'text'); if (!r) return; try { d.loadProjectJSON(r.data); } catch (e) { toast('Not a Folio project: ' + e.message, 3500); } }, 'sm'),
         btn('Save file', () => download(`${d.slug}.folio.json`, d.toProjectJSON(), 'application/json'), 'sm'),
-        btn('Save in browser', () => { try { const m = savedMap(); m[d.name] = JSON.parse(d.toJSON()); localStorage.setItem('folio-studio-saved', JSON.stringify(m)); toast('Saved in this browser'); drawLeftParts(); } catch { toast('Browser storage is full; use Save file', 3500); } }, 'sm')),
-      names.length ? row('Saved', selectInput('', [['', 'Open saved…'], ...names.map(n => [n, n])], (v) => { if (v) d.loadProject(saved[v]); })) : null,
-      names.length ? h('div', { class: 'btns' }, btn('Delete a saved design…', () => { const n = prompt('Delete which saved design?\n' + names.join('\n')); if (n && saved[n]) { delete saved[n]; localStorage.setItem('folio-studio-saved', JSON.stringify(saved)); drawLeftParts(); } }, 'sm')) : null);
+        btn('Save in browser', () => { try { const m = savedMap().data; m[d.name] = JSON.parse(d.toJSON()); localStorage.setItem('folio-studio-saved', JSON.stringify(m)); toast('Saved in this browser'); drawLeftParts(); } catch { toast('Browser storage is full; use Save file', 3500); } }, 'sm')),
+      names.length ? row('Saved', selectInput('', [['', 'Open saved…'], ...names.map(n => [n, n])], (v) => { if (v) d.loadProject(saved.data[v]); })) : null,
+      names.length ? h('div', { class: 'btns' }, delSel, btn('Delete', () => {
+        if (!delName) { toast('Choose a saved design to delete first.', 3000); return; }
+        if (!armDelete) { armDelete = true; toast(`Click Delete again to remove “${delName}”.`); return; }
+        armDelete = false;
+        try { const m = savedMap().data; delete m[delName]; localStorage.setItem('folio-studio-saved', JSON.stringify(m)); toast(`Deleted “${delName}”.`); } catch { toast('Could not update the saved list.', 3500); }
+        drawLeftParts();
+      }, 'sm danger')) : null);
   }
-  function drawLeftParts() { drawPages(); drawLayers(); if (dom.project) { clear(dom.project); dom.project.append(projectSection()); } }
+  function drawLeftParts() { drawLayers(); drawPagesSoon(); if (dom.project) { clear(dom.project); dom.project.append(projectSection()); } }
+  // P1-28: Pages thumbnails re-render on their own slower cadence than
+  // the inspector — the inspector must not wait for a full re-render of
+  // every page mock on each keystroke.
+  const drawPagesSoon = debounce(() => drawPages(), 250);
 
   // ---- gallery modal (double-click an image on the canvas) ----
   // Offers the gallery picker as well as a file upload, in a centred card.
   function openGalleryModal(onPick) {
     const aOpts = assetFormOpts(studio);
     const back = h('div', { class: 'asset-modal-back' });
-    const close = () => back.remove();
+    const prevFocus = document.activeElement;
+    const close = () => { back.remove(); document.removeEventListener('keydown', onKey); if (prevFocus?.focus) prevFocus.focus(); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    document.addEventListener('keydown', onKey);
     const picker = galleryPickerEl(aOpts.assets, (a) => { close(); onPick(a); }, aOpts.addAssetUrl, 'image');
     const card = h('div', { class: 'asset-modal' },
       h('div', { class: 'p-head' }, 'Choose an image', h('span', { class: 'grow' }), btn('✕', close, 'sm icon')),
@@ -465,7 +570,7 @@ export function mountDesignerUI(studio, els) {
   updateUndoRedo({ canUndo: d.canUndo, canRedo: d.canRedo });
   topActions.append(dom.undo, dom.redo,
     btn('Download PDF', () => { try { const b = d.toPDF(); download(`${d.slug}.pdf`, b, 'application/pdf'); toast(`PDF · ${(b.length / 1024).toFixed(0)} KB`); } catch (e) { toast(e.message, 4000); } }, 'primary'));
-  const snapBtn = h('button', { class: d.getSnap() ? 'on' : '', title: 'Snap to page and other objects (hold Alt to bypass)', onclick: () => { d.setSnap(!d.getSnap()); snapBtn.classList.toggle('on', d.getSnap()); } }, 'Snap');
+  const snapBtn = h('button', { class: d.getSnap() ? 'on' : '', title: 'Snap to page and other objects (hold Alt to bypass)', 'aria-pressed': String(d.getSnap()), onclick: () => { d.setSnap(!d.getSnap()); snapBtn.classList.toggle('on', d.getSnap()); snapBtn.setAttribute('aria-pressed', String(d.getSnap())); } }, 'Snap');
   stageExtra.append(snapBtn, h('span', { class: 'hint', style: { margin: '0 0 0 6px' } }, 'Drag · resize · rotate · double-click text'));
 
   dom.layers = h('div', { class: 'layers' });
@@ -487,16 +592,20 @@ export function mountDesignerUI(studio, els) {
   on('render', () => syncFields());
   on('history', updateUndoRedo);
   on('elements', () => drawPalette()); // a def was registered / unregistered
+  on('conversion', ({ stats }) => { /* the Designer already toasts the summary; nothing extra to draw */ });
   on('requestImage', ({ id }) => { openGalleryModal((a) => d.replaceImage(id, a.src)); });
   // A palette image def was dropped on the stage: open the file picker
   // (same as click-to-add) and place the chosen image at the drop point.
-  // Cancelled picker adds nothing.
+  // Cancelled picker adds nothing; a bad file toasts instead of
+  // rejecting unhandled (P1-25).
   on('requestPaletteImage', async ({ def: defId, x, y }) => {
     const def = d.getElementDef(defId);
     if (!def) return;
     const r = await pickFile('image/png,image/jpeg');
     if (!r) return;
-    const e = await d.addImageFile(r.file, { x, y });
+    let e;
+    try { e = await d.addImageFile(r.file, { x, y }); }
+    catch (err) { toast(err.message, 4000); return; }
     const upd = {};
     if (def.defaults?.fit) upd.fit = def.defaults.fit;
     if (def.defaults?.clip !== undefined) upd.clip = def.defaults.clip;

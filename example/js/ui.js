@@ -51,7 +51,7 @@ export const section = (title, ...body) => h('div', { class: 'p-sec' }, h('div',
 export function tabs(items, initial, onChange, opts = {}) {
   // items: [id, label, icon?] — the same component drives the mode rail
   // (vertical, icons) and every panel tab bar (horizontal, icons + labels).
-  const bar = h('div', { class: 'tabs' + (opts.vertical ? ' vertical' : '') + (opts.className ? ' ' + opts.className : '') });
+  const bar = h('div', { class: 'tabs' + (opts.vertical ? ' vertical' : '') + (opts.className ? ' ' + opts.className : ''), role: 'tablist' });
   const draw = (cur) => {
     clear(bar);
     items.forEach(([id, label, icn]) => {
@@ -59,7 +59,7 @@ export function tabs(items, initial, onChange, opts = {}) {
       // (data-tip) and hide the text label — no native `title`, or the
       // browser would show a second tooltip next to the CSS one.
       // Horizontal tab bars keep the visible label and the native title.
-      const props = { class: id === cur ? 'on' : '', 'data-id': id,
+      const props = { class: id === cur ? 'on' : '', 'data-id': id, role: 'tab', 'aria-selected': String(id === cur),
         onclick: () => { draw(id); onChange(id); } };
       if (opts.vertical) props['data-tip'] = label;
       else props.title = label;
@@ -80,9 +80,11 @@ export function panelTabs(items, initial, onChange, opts = {}) {
   return { wrap, body, bar };
 }
 export const btn = (label, onclick, cls = '') => h('button', { class: 'btn ' + cls, onclick }, label);
-/** Icon button: an icon with an optional label and title. */
+/** Icon button: an icon with an optional label and title. Icon-only
+ *  buttons get an aria-label (P1-27) — a `title` tooltip alone is not
+ *  exposed to assistive technology. */
 export function iconBtn(name, onclick, { label = '', title = '', cls = '' } = {}) {
-  return h('button', { class: 'icon-btn ' + cls, title: title || label, onclick }, ic(name), label ? h('span', null, label) : null);
+  return h('button', { class: 'icon-btn ' + cls, title: title || label, 'aria-label': title || label || name, onclick }, ic(name), label ? h('span', null, label) : null);
 }
 
 export function textInput(value, onInput, attrs = {}) {

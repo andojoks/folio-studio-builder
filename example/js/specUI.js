@@ -9,7 +9,7 @@ export function mountSpecUI(studio, els) {
   const subs = [];
   const on = (ev, cb) => { studio.on(ev, cb); subs.push([ev, cb]); };
 
-  const editor = h('textarea', { class: 'code', spellcheck: false, value: spec.getSource() || '' });
+  const editor = h('textarea', { class: 'code', spellcheck: false, value: spec.getSource() || '', 'aria-label': 'Spec JSON editor' });
   const msg = h('div', { class: 'hint' });
   editor.oninput = () => spec.setSource(editor.value);
   editor.onkeydown = (e) => {

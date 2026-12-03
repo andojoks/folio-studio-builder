@@ -1,7 +1,9 @@
 // Designer document model + the renderer that turns it into a Folio document.
-import { newDoc } from './engine.js';
+import { newDoc, registry } from './engine.js';
 import { FILTERS } from '@andojoks/folio-studio-js';
 import { uid, clone } from './util.js';
+import { resolveDocOptions, validateProjectShape, FolioDocError, DOC_PRESETS } from './doc-options.js';
+export { resolveDocOptions, validateProjectShape, FolioDocError, DOC_PRESETS };
 
 export const PAGE_PRESETS = { A4: [793.7, 1122.5], 'A4 landscape': [1122.5, 793.7], A5: [559.4, 793.7], A6: [396.9, 559.4], Letter: [816, 1056], 'Letter landscape': [1056, 816],
   'ID card': [324, 204], 'Business card': [336, 192], 'Square 1080': [1080, 1080], 'Slide 16:9': [1280, 720] };
@@ -45,7 +47,7 @@ export function newElement(type, over = {}) {
 }
 export const newPage = (bg = '#ffffff') => ({ id: uid(), background: solid(bg), elements: [] });
 export function newProject(w = 793.7, h = 1122.5) {
-  return { name: 'Untitled design', width: w, height: h, pages: [newPage()], data: { name: 'Ada Lovelace', title: 'Mathematician' }, fonts: [], assets: [] };
+  return { name: 'Untitled design', width: w, height: h, pages: [newPage()], data: { name: 'Ada Lovelace', title: 'Mathematician' }, fonts: [], assets: [], preset: 'strict', docOptions: {} };
 }
 
 export function polyPoints(x, y, w, h, n, inner) {
@@ -150,15 +152,298 @@ export function drawElement(p, e, data, raw = false) {
   return { w: e.w, h };
 }
 
-/** Build a Folio document from a project. raw=true keeps {{placeholders}} in text (for SVG template export). */
-export function buildDoc(P, data, { raw = false } = {}) {
-  const doc = newDoc({ size: [P.width, P.height], margin: 0, title: P.name });
+/** Build a Folio document from a project. raw=true keeps {{placeholders}} in text (for SVG template export).
+ *  `opts` may carry a preset name and/or option overrides (see
+ *  js/doc-options.js); the project's stored preset/docOptions apply
+ *  otherwise, defaulting to the `strict` preset. Returns
+ *  { doc, measured, warnings, overflowed, options }.
+ *
+ *  Pagination: with pagination 'auto', an element that does not fit in the
+ *  remaining space moves to a fresh page; a text block that starts on a
+ *  page but runs past its bottom is split at a line boundary and continues
+ *  on the next page; a table is split between rows (header repeated). A
+ *  single unbreakable element taller than a page is governed by
+ *  onOverflow even with pagination on. With pagination 'off', any content
+ *  past the page bottom is governed by onOverflow: 'error' throws a
+ *  FolioDocError, 'warn' renders what fits and marks the document
+ *  overflowed, 'clip' renders it (the old behaviour, now explicit).
+ *
+ *  Validation: in 'strict' mode a {{placeholder}} bound in a text element
+ *  whose value is missing, null, or NaN throws a FolioDocError, as does a
+ *  grade-code value that is not a letter grade (A–F with optional +/−);
+ *  'lenient' coerces those to '' with a warning and continues. A null
+ *  bound only to an image (logo/photo/signature) is intentional — "no
+ *  image" — and never throws.
+ *  Missing fonts: with missingFont 'error', a text/table font that is not
+ *  registered throws; with 'warn' it falls back to Poppins with a
+ *  warning. (When no fonts are registered at all — e.g. a bare Node run
+ *  before initFonts — the check is skipped: absence of evidence is not
+ *  evidence of a missing font.) */
+export function buildDoc(P, data, opts = {}) {
+  validateProjectShape(P);
+  const options = resolveDocOptions(P, opts);
+  const warnings = [];
+  let overflowed = false;
+  const cleanData = validateBoundData(P, data || {}, options, warnings);
+  const doc = newDoc({ size: [P.width, P.height], margin: 0, title: P.name, ...options });
   const measured = {};
+  const H = P.height;
+  const scratch = newDoc({ size: [P.width, P.height], margin: 0 });
+  let scratchPage = null;
+  const scratchMeasure = () => { if (!scratchPage) scratchPage = scratch.addPage(); return scratchPage; };
+
+  const handleOverflow = (what, detail) => {
+    if (options.onOverflow === 'error') throw new FolioDocError('overflow', `${what} exceeds the page (${detail}) with pagination ${options.pagination === 'off' ? 'off' : 'on'} and onOverflow 'error' — switch to the lenient/draft preset, enable auto-pagination, or shrink the content`);
+    overflowed = true;
+    if (options.onOverflow === 'warn') warnings.push(`${what} exceeds the page (${detail}); rendered what fits`);
+    // 'clip': silent, the old behaviour.
+  };
+  const effectiveFont = (family) => {
+    if (!family) return family;
+    let fams = [];
+    try { fams = registry.families(); } catch { fams = []; }
+    if (!fams.length) return family; // cannot verify — see doc comment above
+    if (fams.includes(family)) return family;
+    if (options.missingFont === 'error') throw new FolioDocError('missing-font', `Font "${family}" is not registered (missingFont 'error') — register it with addCustomFont, or use the lenient preset to fall back to Poppins`);
+    warnings.push(`Font "${family}" is not registered; fell back to Poppins`);
+    return 'Poppins';
+  };
+  const withFont = (e) => {
+    if (e.type === 'text') {
+      const f = effectiveFont(e.text.font);
+      return f === e.text.font ? e : { ...e, text: { ...e.text, font: f } };
+    }
+    if (e.type === 'table') {
+      const f = effectiveFont(e.font);
+      return f === e.font ? e : { ...e, font: f };
+    }
+    return e;
+  };
+  // Estimated rendered height of an element (text/table measured on a
+  // scratch page; everything else is its box height). Falls back to a
+  // typographic estimate when the engine cannot measure (no fonts loaded).
+  const estimateHeight = (e, d) => {
+    if (e.type === 'text' && e.autoH) {
+      try {
+        const t = e.text, content = bindText(t.content, d);
+        const r = scratchMeasure().measureText(content, { width: Math.max(8, e.w), font: t.font, size: t.size, weight: t.weight, italic: t.italic, lineHeight: t.lineHeight, letterSpacing: t.letterSpacing });
+        if (r && Number.isFinite(r.height)) return r.height;
+      } catch { /* fall through to the estimate */ }
+      const lh = (e.text.size || 14) * (e.text.lineHeight || 1.3);
+      const charsPerLine = Math.max(1, Math.floor(e.w / ((e.text.size || 14) * 0.55)));
+      const lines = Math.max(1, Math.ceil(String(bindText(e.text.content, d) || ' ').length / charsPerLine));
+      return lines * lh;
+    }
+    if (e.type === 'table') {
+      const rows = e.rowsKey ? (getPath(d, e.rowsKey) || []) : e.rows;
+      return estimateTableHeight(e, Array.isArray(rows) ? rows : []);
+    }
+    return e.type === 'line' ? 0 : e.h;
+  };
+  const estimateTableHeight = (e, rows) => {
+    const pad = (e.padding || 0) * 2 + 3;
+    const cellH = (text) => {
+      try {
+        const r = scratchMeasure().measureText(String(text ?? ''), { width: 120, font: e.font, size: e.fontSize || 11 });
+        return Number.isFinite(r.height) ? r.height : (e.fontSize || 11) * 1.3;
+      } catch { return (e.fontSize || 11) * 1.3; }
+    };
+    let h = 0;
+    const headerH = Math.max(...e.columns.map(c => cellH(c.title))) + pad;
+    h += headerH;
+    for (const row of rows) h += Math.max(...e.columns.map(c => cellH(row[c.key]))) + pad;
+    return h;
+  };
+  // Greedy word-wrap of `content` into lines no wider than `width`,
+  // measured with the scratch page; returns the line strings.
+  const wrapLines = (content, e) => {
+    const t = e.text;
+    const measureW = (s) => {
+      try {
+        // Measure unwrapped (a huge wrap width): measuring at the box
+        // width would return the wrapped width and pack every word onto
+        // one "line".
+        const r = scratchMeasure().measureText(s, { width: 100000, font: t.font, size: t.size, weight: t.weight, italic: t.italic, letterSpacing: t.letterSpacing });
+        return Number.isFinite(r.width) ? r.width : s.length * (t.size || 14) * 0.55;
+      } catch { return s.length * (t.size || 14) * 0.55; }
+    };
+    const lines = [];
+    for (const para of String(content).split('\n')) {
+      let cur = '';
+      for (const word of para.split(/\s+/).filter(Boolean)) {
+        const cand = cur ? cur + ' ' + word : word;
+        if (measureW(cand) <= e.w || !cur) cur = cand;
+        else { lines.push(cur); cur = word; }
+      }
+      lines.push(cur);
+    }
+    return lines.length ? lines : [''];
+  };
+
   for (const pg of P.pages) {
-    const p = doc.addPage();
+    let p = doc.addPage();
     if (pg.background) p.background(paintOf(p, pg.background));
-    for (const e of pg.elements) if (!e.hidden) measured[e.id] = drawElement(p, e, data, raw);
+    let offset = 0; // page-height multiples already consumed by continuation pages for this project page
+    for (const orig of pg.elements) {
+      if (orig.hidden) continue;
+      const e0 = withFont(orig);
+      const dataFor = cleanData;
+      const estH = estimateHeight(e0, dataFor);
+      let e = e0;
+      let y = e.y; // position on the current doc page (already offset-adjusted below)
+      // Move the element onto a fresh page while it starts past the bottom.
+      while (y - offset >= H) {
+        p = doc.addPage();
+        if (pg.background) p.background(paintOf(p, pg.background));
+        offset += H;
+      }
+      const bottom = (y - offset) + estH;
+      if (bottom <= H || estH <= 0) {
+        const drawn = { ...e, y: y - offset };
+        measured[e.id] = drawElement(p, drawn, dataFor, opts.raw);
+        continue;
+      }
+      // It overflows the current page.
+      if (options.pagination === 'auto') {
+        if (e.type === 'text' && e.autoH) {
+          // Split the text at a line boundary: as many lines as fit here,
+          // the rest on fresh page(s).
+          const content = bindText(e.text.content, dataFor);
+          const lh = (e.text.size || 14) * (e.text.lineHeight || 1.3);
+          const lines = wrapLines(content, e);
+          const fits = Math.max(0, Math.floor((H - (y - offset)) / lh));
+          if (fits >= 1 && fits < lines.length) {
+            const first = { ...e, y: y - offset, text: { ...e.text, content: lines.slice(0, fits).join('\n') } };
+            measured[e.id] = drawElement(p, first, dataFor, opts.raw);
+            let rest = lines.slice(fits);
+            while (rest.length) {
+              p = doc.addPage();
+              if (pg.background) p.background(paintOf(p, pg.background));
+              offset += H;
+              const perPage = Math.max(1, Math.floor(H / lh));
+              const chunk = rest.slice(0, perPage);
+              rest = rest.slice(perPage);
+              const cont = { ...e, y: 0, text: { ...e.text, content: chunk.join('\n') } };
+              const m = drawElement(p, cont, dataFor, opts.raw);
+              measured[e.id] = { w: m.w, h: (measured[e.id]?.h || 0) + m.h };
+            }
+            continue;
+          }
+          // Fewer than one line fits: move the whole block to a fresh page.
+          p = doc.addPage();
+          if (pg.background) p.background(paintOf(p, pg.background));
+          offset += H;
+          if (estH > H) { handleOverflow(`Text "${String(e.text.content).slice(0, 40)}"`, `needs ${Math.round(estH)}px on a ${Math.round(H)}px page`); }
+          const drawn = { ...e, y: 0 };
+          measured[e.id] = drawElement(p, drawn, dataFor, opts.raw);
+          continue;
+        }
+        if (e.type === 'table') {
+          const allRows = e.rowsKey ? (getPath(dataFor, e.rowsKey) || []) : e.rows;
+          const rows = Array.isArray(allRows) ? allRows : [];
+          const pad = (e.padding || 0) * 2 + 3;
+          const rowH = (row) => {
+            let h = 0;
+            for (const c of e.columns) {
+              try {
+                const r = scratchMeasure().measureText(String(row[c.key] ?? ''), { width: 120, font: e.font, size: e.fontSize || 11 });
+                h = Math.max(h, Number.isFinite(r.height) ? r.height : (e.fontSize || 11) * 1.3);
+              } catch { h = Math.max(h, (e.fontSize || 11) * 1.3); }
+            }
+            return h + pad;
+          };
+          const headerH = estimateTableHeight({ ...e, rows: [] }, []);
+          let remaining = H - (y - offset) - headerH;
+          let idx = 0;
+          let firstChunk = true;
+          let totalH = 0;
+          while (idx < rows.length) {
+            const chunk = [];
+            while (idx < rows.length && rowH(rows[idx]) <= remaining) { chunk.push(rows[idx]); remaining -= rowH(rows[idx]); idx++; }
+            if (!chunk.length) {
+              if (firstChunk) { // not even one row fits here — move on
+                p = doc.addPage();
+                if (pg.background) p.background(paintOf(p, pg.background));
+                offset += H;
+                remaining = H - headerH;
+                firstChunk = false;
+                continue;
+              }
+              p = doc.addPage();
+              if (pg.background) p.background(paintOf(p, pg.background));
+              offset += H;
+              remaining = H - headerH;
+              continue;
+            }
+            const part = { ...e, y: firstChunk ? y - offset : 0, rows: chunk, rowsKey: '' };
+            const m = drawElement(p, part, dataFor, opts.raw);
+            totalH += m.h;
+            firstChunk = false;
+            if (idx < rows.length) {
+              p = doc.addPage();
+              if (pg.background) p.background(paintOf(p, pg.background));
+              offset += H;
+              remaining = H - headerH;
+            }
+          }
+          if (!rows.length) { const m = drawElement(p, { ...e, y: y - offset }, dataFor, opts.raw); totalH = m.h; }
+          measured[e.id] = { w: e.w, h: totalH };
+          continue;
+        }
+        // Any other element: move it whole to a fresh page.
+        p = doc.addPage();
+        if (pg.background) p.background(paintOf(p, pg.background));
+        offset += H;
+        if (estH > H) handleOverflow(`${e.type} "${e.name || e.id}"`, `needs ${Math.round(estH)}px on a ${Math.round(H)}px page`);
+        const drawn = { ...e, y: y - offset };
+        measured[e.id] = drawElement(p, drawn, dataFor, opts.raw);
+        continue;
+      }
+      // pagination 'off': governed by onOverflow.
+      handleOverflow(`${e.type} "${e.name || e.id}"`, `bottom ${Math.round(bottom)}px on a ${Math.round(H)}px page`);
+      const drawn = { ...e, y: y - offset };
+      measured[e.id] = drawElement(p, drawn, dataFor, opts.raw);
+    }
   }
-  return { doc, measured };
+  return { doc, measured, warnings, overflowed, options };
+}
+
+/** Validate the data values a project's text elements actually bind to.
+ *  Returns the (possibly coerced, in lenient mode) data object. In strict
+ *  mode a missing/null/NaN bound value — or a grade code that is not a
+ *  letter grade — throws a FolioDocError naming the field. */
+function validateBoundData(P, data, options, warnings) {
+  const textPaths = new Set(), imagePaths = new Set();
+  const collect = (str, into) => {
+    if (typeof str !== 'string') return;
+    for (const m of str.matchAll(/\{\{\s*([^}|]+?)\s*(?:\|[^}]*)?\}\}/g)) into.add(m[1].trim());
+  };
+  for (const pg of P.pages) for (const e of pg.elements || []) {
+    if (e.type === 'text') collect(e.text?.content, textPaths);
+    if (e.type === 'image' && typeof e.src === 'string') collect(e.src, imagePaths);
+    if (e.type === 'table' && e.rowsKey) textPaths.add(e.rowsKey);
+  }
+  const clean = clone(data);
+  const setPath = (obj, path, value) => {
+    const segs = [...path.matchAll(/([^.[\]]+)|\[(\d+)\]/g)].map(m => m[1] ?? m[2]);
+    let cur = obj;
+    for (let i = 0; i < segs.length - 1; i++) { if (cur[segs[i]] == null) return; cur = cur[segs[i]]; }
+    if (cur) cur[segs[segs.length - 1]] = value;
+  };
+  for (const path of textPaths) {
+    const v = getPath(clean, path);
+    const bad = v === undefined || v === null || (typeof v === 'number' && Number.isNaN(v));
+    const gradeBad = typeof v === 'string' && /grade/i.test(path.split('.').pop()) && !/^[A-F][+-]?$/.test(v.trim());
+    if (bad || gradeBad) {
+      const what = bad
+        ? `Data field "{{${path}}}" is ${v === undefined ? 'missing' : v === null ? 'null' : 'NaN'}`
+        : `Grade code "{{${path}}}" is "${v}" (expected a letter grade A–F)`;
+      if (options.validation === 'strict') throw new FolioDocError('validation', `${what} (validation 'strict') — fix the data, or use the lenient preset`);
+      warnings.push(`${what}; coerced to ""`);
+      setPath(clean, path, '');
+    }
+  }
+  return clean;
 }
 export { clone };
+

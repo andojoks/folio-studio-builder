@@ -6,6 +6,7 @@ import { Folio, registry } from './engine.js';
 import { pdfBytes, svgBytes, svgsBytes, pngBytes, slugify } from './export.js';
 import { debounce, clone, templateKey } from './util.js';
 import { rebindSvg } from './template-import.js';
+import { sanitizeSvg } from './sanitize.js';
 
 const BLANK = `<svg xmlns="http://www.w3.org/2000/svg" width="595" height="420" viewBox="0 0 595 420" font-family="Poppins">
   <defs>
@@ -64,16 +65,24 @@ export class SvgMode {
   setSource(src) { this.src = src; this.rerun(); }
   setData(data) { this.data = typeof data === 'string' ? data : JSON.stringify(data, null, 2); this.rerun(); }
   loadBlank() { this.load(BLANK, BLANK_DATA, 'svg-design'); }
-  /** Load a library template as live-text SVG (page 0 only — SVG mode is single-page). */
+  /** Load a library template as live-text SVG (page 0 only — SVG mode is single-page).
+   *  Returns { pageCount, shown } and toasts when later pages are dropped
+   *  (P1-18) — the loss used to be silent. */
   loadTemplate(name, data, theme) {
     const fullData = { ...Folio.template(name).sample, ...clone(data || {}) };
     const doc = Folio.fromTemplate(name, fullData, { fontRegistry: registry, ...(theme ? { theme } : {}) });
     const svg = rebindSvg(svgBytes(doc, 0, { live: true, pretty: true }).replace(/^<\?xml[^>]*\?>\s*/, ''), fullData);
     this.load(svg, fullData, name);
     this.templateKey = templateKey(name, theme);
+    if (doc.pages.length > 1) {
+      this.emit('toast', { message: `SVG mode shows page 1 of ${doc.pages.length} — pages 2+ of “${name}” are not shown here. Open it in the Designer to see them all.` });
+    }
+    return { pageCount: doc.pages.length, shown: 1 };
   }
   async loadMenu() {
-    const t = await (await fetch(new URL('../assets/menu.svg', import.meta.url))).text();
+    const r = await fetch(new URL('../assets/menu.svg', import.meta.url));
+    if (!r.ok) throw new Error(`Could not load the menu example (HTTP ${r.status})`);
+    const t = await r.text();
     this.load(t, MENU_DATA, 'menu');
   }
   loadFile(content, name) {
@@ -94,14 +103,32 @@ export class SvgMode {
     try {
       let data = {};
       try { data = JSON.parse(this.data || '{}'); } catch (e) { this.emit('status', { text: 'Data: ' + e.message }); }
-      this.doc = Folio.fromSVG(this.src, data, { fontRegistry: registry, title: this.name });
+      // P1-19: strip script/style/foreignObject/on*/javascript: from the
+      // source before the engine parses it — a pasted or opened SVG must
+      // not be able to smuggle script into the rendered output.
+      this.doc = Folio.fromSVG(sanitizeSvg(this.src), data, { fontRegistry: registry, title: this.name });
       this.stage.show(this.doc);
       this.emit('status', { text: 'SVG template · ' + (this.src.length / 1024).toFixed(1) + ' KB source' });
       this.emit('change', { name: this.name });
-    } catch (e) { this.stage.error(e); }
+    } catch (e) {
+      // P1-23: clear the last good document — exports must not ship it.
+      this.doc = null;
+      this.stage.error(e);
+    }
   }
 
-  getDoc() { return this.doc || Folio.fromSVG(this.src, JSON.parse(this.data || '{}'), { fontRegistry: registry }); }
+  getDoc() {
+    // P1-23: the re-parse used to be an unwrapped JSON.parse — bad data
+    // JSON threw instead of failing cleanly. Fall back to {} and fail
+    // loudly only when there is no successful run at all.
+    if (!this.doc) {
+      let data = {};
+      try { data = JSON.parse(this.data || '{}'); } catch (e) { throw new Error(`Data JSON: ${e.message}`); }
+      try { return Folio.fromSVG(sanitizeSvg(this.src), data, { fontRegistry: registry }); }
+      catch (e) { throw new Error('No successful SVG run yet — fix the error shown in the banner before exporting. (' + e.message + ')'); }
+    }
+    return this.doc;
+  }
   getPage() { return 0; }
   getSvgSource() { return this.src; }
   get slug() { return slugify(this.name); }

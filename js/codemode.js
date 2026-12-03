@@ -74,7 +74,11 @@ export class CodeMode {
 
   async load(p) {
     if (p.template) {
+      // P1-20: a 404 used to return the server's HTML error page, which
+      // then failed inside importDef with a confusing error — and the
+      // rejection was unhandled in app.js go(). Check the status first.
       const r = await fetch(`${TEMPLATE_BASE}${p.template}.js`);
+      if (!r.ok) throw new Error(`Could not load template "${p.template}" (HTTP ${r.status})`);
       this.source = await r.text();
       this.templateLabel = p.template;
       const def = await importDef(this.source);
@@ -104,12 +108,17 @@ export class CodeMode {
       this.emit('status', { text: `${def.title || 'template'} · ${doc.pages.length} page(s) · ran OK` });
       this.emit('change', { label: this.templateLabel });
     } catch (e) {
+      // P1-23: clear the last good document — exports must not ship it.
+      this.doc = null; this.def = null;
       this.stage.error(e);
       this.emit('status', { text: 'Error — see banner' });
     }
   }
 
-  getDoc() { return this.doc; }
+  getDoc() {
+    if (!this.doc) throw new Error('No successful Code run yet — fix the error shown in the banner before exporting.');
+    return this.doc;
+  }
   getPage() { return this.stage.page; }
   getTemplateSource() { return this.source; }
   get slug() { return slugify(this.def?.title || this.templateLabel); }
