@@ -84,7 +84,7 @@ button { cursor: pointer; }
 .panel-toggles .icon-btn.off { opacity: .45; }
 
 /* ---- layout ---- */
-.studio { display: grid; grid-template-columns: var(--rail-w) var(--left-w, 300px) minmax(0, 1fr) var(--right-w, 320px); height: calc(100% - var(--topbar-h) - var(--status-h)); }
+.studio { display: grid; grid-template-columns: var(--rail-w) var(--left-w, 300px) minmax(0, 1fr) var(--right-w, 320px); height: calc(100% - var(--topbar-h) - var(--status-h)); position: relative; }
 /* Wide left panel for the editor modes (set via data-mode on the grid). */
 .studio[data-mode="code"], .studio[data-mode="spec"] { --left-w: 560px; }
 .studio[data-mode="svg"] { --left-w: 520px; }
@@ -96,6 +96,16 @@ button { cursor: pointer; }
   .studio.hide-right { grid-template-columns: var(--rail-w) var(--left-w, 300px) minmax(0, 1fr) 0; }
   .studio.hide-right .panel.right { border-left-width: 0; visibility: hidden; }
   .studio.hide-left.hide-right { grid-template-columns: var(--rail-w) 0 minmax(0, 1fr) 0; }
+  /* Draggable panel widths (desktop only): a thin handle straddling the
+   * inner border of each side panel. Invisible until hovered, then a subtle
+   * accent grip. Hidden while its panel is collapsed. */
+  .drag-handle { position: absolute; top: 0; bottom: 0; width: 7px; margin-left: -3px; cursor: ew-resize; z-index: 40; background: transparent; }
+  .drag-handle.left { left: calc(var(--rail-w) + var(--left-w, 300px)); }
+  .drag-handle.right { left: calc(100% - var(--right-w, 320px)); }
+  .drag-handle::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 2px; height: 48px; border-radius: 2px; background: var(--accent); opacity: 0; transition: opacity .12s; }
+  .drag-handle:hover { background: var(--accent-ring); }
+  .drag-handle:hover::after { opacity: 1; }
+  .studio.hide-left .drag-handle.left, .studio.hide-right .drag-handle.right { display: none; }
 }
 .panel { background: var(--panel); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .panel.left { border-right: 1px solid var(--line); }
@@ -199,9 +209,8 @@ button { cursor: pointer; }
 .panel.left .tabs button { font-size: 12px; gap: 4px; padding: 12px 2px 10px; }
 .panel.left .tabs button .ic { display: none; }
 .tabs.vertical { flex-direction: column; border-bottom: 0; padding: 0; }
-.row { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; margin: 8px 0; }
+.row { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin: 8px 0; }
 .row > label { color: var(--muted); font-size: 12px; font-weight: 500; }
-.row.full { grid-template-columns: 1fr; }
 .row .inline { display: flex; gap: 6px; align-items: center; } .row .inline > * { min-width: 0; flex: 1; }
 input[type=text], input[type=number], input:not([type]), select, textarea {
   width: 100%; background: #fff; border: 1px solid var(--line-2); border-radius: var(--r-sm);
@@ -228,6 +237,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; c
   min-width: 32px; height: 32px; padding: 0 7px; font-weight: 600; color: var(--text-2);
 }
 .icon-btn:hover { background: var(--panel-2); border-color: var(--line); }
+.icon-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .icon-btn .ic svg { width: 18px; height: 18px; }
 .hint { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 6px 0; }
 .sub { font-weight: 700; margin: 16px 0 4px; font-size: 12px; }
@@ -328,6 +338,28 @@ details.item summary .t { flex: 1; overflow: hidden; text-overflow: ellipsis; wh
 /* ---- code / spec editors ---- */
 .code { width: 100%; height: 100%; border: 0; resize: none; outline: none; padding: 14px 16px; font: 12.5px/1.6 var(--mono); tab-size: 2; white-space: pre; background: var(--dark); color: #d6def5; border-radius: 0; }
 .code:focus { box-shadow: none; }
+/* ---- code editor (SVG + Code tabs): a transparent textarea layered over a
+ * syntax-highlighted <pre>, with a line-number gutter, all scrolling in sync.
+ * The pre and the textarea share font, line-height and padding so the overlay
+ * aligns exactly. ---- */
+.code-editor { flex: 1; min-height: 0; display: flex; background: var(--dark); overflow: hidden; }
+.code-gutter { flex: 0 0 auto; width: 46px; overflow: hidden; background: #0a0f1e; border-right: 1px solid #1c2440; }
+.code-gutter-inner { padding: 14px 10px 14px 0; text-align: right; font: 12.5px/1.6 var(--mono); color: #4b5878; white-space: pre; user-select: none; }
+.code-body { flex: 1; min-width: 0; overflow: auto; position: relative; }
+.code-stack { position: relative; width: max-content; min-width: 100%; min-height: 100%; }
+.code-view, .code-input { margin: 0; padding: 14px 16px; font: 12.5px/1.6 var(--mono); tab-size: 2; white-space: pre; }
+.code-view { position: relative; z-index: 0; color: #d6def5; pointer-events: none; }
+.code-view code { font: inherit; }
+.code-input { position: absolute; inset: 0; z-index: 1; border: 0; outline: none; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: #e5e7eb; }
+.code-input::selection { background: rgba(79, 70, 229, .35); color: transparent; }
+/* token colours (dark theme) */
+.tok-kw { color: #c4b5fd; }
+.tok-str { color: #86efac; }
+.tok-com { color: #64748b; font-style: italic; }
+.tok-num { color: #fbbf24; }
+.tok-tag { color: #7dd3fc; }
+.tok-attr { color: #f0abfc; }
+.tok-punc { color: #94a3b8; }
 .editor-wrap { height: 100%; display: flex; flex-direction: column; }
 .editor-wrap .code { flex: 1; min-height: 0; }
 .editor-title { padding: 10px 14px; background: #181f36; color: #9fb0d8; font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -338,7 +370,6 @@ details.item summary .t { flex: 1; overflow: hidden; text-overflow: ellipsis; wh
 .editor-title select { background: #26304f; color: #dbe0f0; border-color: #36406a; padding: 4px 8px; }
 .json-area { font: 12px/1.55 var(--mono); min-height: 220px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.two-col .row { grid-template-columns: 44px 1fr; }
 .dropzone { border: 1.5px dashed var(--line-2); border-radius: var(--r-md); padding: 14px; text-align: center; color: var(--muted); }
 .imgfield { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .imgfield img { width: 40px; height: 40px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line-2); background: #f1f2f6; }

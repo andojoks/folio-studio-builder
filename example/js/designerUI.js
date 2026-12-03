@@ -113,7 +113,7 @@ export function mountDesignerUI(studio, els) {
       row('Weight', sf(() => t.weight, d.fontWeights(t.font).map(w => [w, w]), (v) => { t.weight = +v; })),
       row('Size', nf(() => t.size, (v) => { t.size = Math.max(1, v); }, { min: 1 }), h('label', { style: { display: 'flex', gap: '4px', alignItems: 'center', fontSize: '12px' } }, cb(() => t.italic, (v) => { t.italic = v; }), 'Italic')),
       paintEditor('Colour', () => e.fill, (v) => { e.fill = v; }, { none: false }),
-      row('Align', sf(() => t.align, [['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['justify', 'Justify']], (v) => { t.align = v; })),
+      row('Text align', textAlignBar(e)),
       row('Line height', nf(() => t.lineHeight, (v) => { t.lineHeight = Math.max(0.5, v); }, { step: 0.05 })),
       row('Letter space', nf(() => t.letterSpacing, (v) => { t.letterSpacing = v; }, { step: 0.5 })),
       row('Case', sf(() => t.transform, [['none', 'As typed'], ['uppercase', 'UPPERCASE'], ['lowercase', 'lowercase'], ['capitalize', 'Capitalize']], (v) => { t.transform = v; })),
@@ -168,21 +168,40 @@ export function mountDesignerUI(studio, els) {
   const alignBar = () => h('div', { class: 'align-bar' },
     h('div', { class: 'align-group' }, ALIGN_BTNS.slice(0, 3).map(([k, icon, title]) => iconBtn(icon, () => d.align(k), { title }))),
     h('div', { class: 'align-group' }, ALIGN_BTNS.slice(3).map(([k, icon, title]) => iconBtn(icon, () => d.align(k), { title }))));
+  // Text alignment (aligns the text WITHIN its box — left / centre / right /
+  // justify). Distinct from alignBar above, which moves the whole element on
+  // the page. The active button is marked 'on' and the inspector rebuilds
+  // after a click so it moves.
+  const TEXT_ALIGN_BTNS = [
+    ['left', 'textAlignLeft', 'Align text left'],
+    ['center', 'textAlignCenter', 'Centre text'],
+    ['right', 'textAlignRight', 'Align text right'],
+    ['justify', 'textAlignJustify', 'Justify text (block)'],
+  ];
+  const textAlignBar = (e) => h('div', { class: 'align-bar' },
+    h('div', { class: 'align-group' }, TEXT_ALIGN_BTNS.map(([k, icon, title]) =>
+      iconBtn(icon, () => { e.text.align = k; d.commit(); d.touch(); buildInspector(); }, { title, cls: (e.text.align || 'left') === k ? 'on' : '' }))));
   // Compact position/size field: a tiny label + number input (Figma-style).
   const posField = (label, input) => h('div', { class: 'pos-field' }, h('span', { class: 'pos-label' }, label), input);
 
   function elementInspector(e) {
     const root = h('div');
     root.append(section(e.type[0].toUpperCase() + e.type.slice(1),
-      row('Name', tf(() => e.name, (v) => { e.name = v; })),
+      row('Name', tf(() => e.name, (v) => { e.name = v; }))));
+    // Position: every control that moves or sizes the element on the page
+    // lives here, separate from the text-formatting controls. The align
+    // buttons move the element on the page — they do NOT align the text
+    // inside its box (that is the 'Text align' control in the Text section).
+    root.append(section('Position',
       h('div', { class: 'pos-grid' },
         posField('X', nf(() => e.x, (v) => { e.x = v; })),
         posField('Y', nf(() => e.y, (v) => { e.y = v; })),
         posField('W', nf(() => e.w, (v) => { e.w = Math.max(1, v); })),
         e.type === 'line' || (e.type === 'text' && e.autoH) ? h('span') : posField('H', nf(() => e.h, (v) => { e.h = Math.max(1, v); }))),
+      h('div', { class: 'sub' }, 'Align on page'),
+      alignBar(),
       row('Rotate', nf(() => e.rotate || 0, (v) => { e.rotate = v; }, { step: 1 })),
-      row('Opacity', rf(() => e.opacity, (v) => { e.opacity = v; }, { min: 0, max: 1, step: 0.01 })),
-      alignBar()));
+      row('Opacity', rf(() => e.opacity, (v) => { e.opacity = v; }, { min: 0, max: 1, step: 0.01 }))));
     if (e.type === 'text') root.append(textProps(e));
     else if (e.type === 'table') root.append(tableProps(e));
     else if (e.type === 'image') {
@@ -244,6 +263,7 @@ export function mountDesignerUI(studio, els) {
   }
   function multiInspector() {
     return h('div', null, section(`${d.selection.length} objects selected`,
+      h('div', { class: 'sub' }, 'Align on page'),
       alignBar(),
       h('div', { class: 'btns' }, btn('Duplicate', () => d.duplicate(), 'sm'), btn('Delete', () => d.deleteElements(), 'sm danger'), btn('To front', () => d.order('front'), 'sm'), btn('To back', () => d.order('back'), 'sm'))));
   }

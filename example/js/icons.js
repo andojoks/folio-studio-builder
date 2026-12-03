@@ -50,6 +50,13 @@ const PATHS = {
   alignTop: '<line x1="3" x2="21" y1="3" y2="3"/><rect x="5" y="7" width="14" height="14" rx="2"/>',
   alignVerticalCenter: '<line x1="3" x2="21" y1="12" y2="12"/><rect x="5" y="5" width="14" height="14" rx="2"/>',
   alignBottom: '<line x1="3" x2="21" y1="21" y2="21"/><rect x="5" y="3" width="14" height="14" rx="2"/>',
+  // text alignment (line-based text icons — horizontal lines representing
+  // text). Distinct from the object-align icons above, which are line+rect
+  // icons that move the whole element on the page.
+  textAlignLeft: '<line x1="21" x2="3" y1="6" y2="6"/><line x1="15" x2="3" y1="12" y2="12"/><line x1="17" x2="3" y1="18" y2="18"/>',
+  textAlignCenter: '<line x1="21" x2="3" y1="6" y2="6"/><line x1="17" x2="7" y1="12" y2="12"/><line x1="19" x2="5" y1="18" y2="18"/>',
+  textAlignRight: '<line x1="21" x2="3" y1="6" y2="6"/><line x1="21" x2="9" y1="12" y2="12"/><line x1="21" x2="7" y1="18" y2="18"/>',
+  textAlignJustify: '<line x1="21" x2="3" y1="6" y2="6"/><line x1="21" x2="3" y1="12" y2="12"/><line x1="21" x2="3" y1="18" y2="18"/>',
   // shapes (designer palette)
   text: '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/>',
   square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',

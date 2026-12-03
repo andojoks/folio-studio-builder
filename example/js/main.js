@@ -59,6 +59,45 @@ function togglePanel(which) {
 if (toggleLeft) { toggleLeft.append(ic('panelLeft')); toggleLeft.onclick = () => togglePanel('left'); }
 if (toggleRight) { toggleRight.append(ic('panelRight')); toggleRight.onclick = () => togglePanel('right'); }
 
+// ---- draggable panel widths (desktop) ----
+// A thin handle on the inner border of each side panel; dragging it sets
+// --left-w / --right-w on the .studio grid for the session (which overrides
+// the mode-specific widths, e.g. code 560px / svg 520px, until the page is
+// reloaded). The handle is hidden while its panel is collapsed (CSS) and
+// dragging never un-collapses a panel. Mobile panels are slide-over drawers
+// and get no handles.
+function makeDragHandle(side) {
+  const panelEl = side === 'left' ? left : right;
+  const varName = side === 'left' ? '--left-w' : '--right-w';
+  const [lo, hi] = side === 'left' ? [220, 560] : [240, 520];
+  const collapsedClass = side === 'left' ? 'hide-left' : 'hide-right';
+  const handle = h('div', { class: `drag-handle ${side}`, title: side === 'left' ? 'Drag to resize the left panel' : 'Drag to resize the right panel', 'aria-hidden': 'true' });
+  handle.addEventListener('pointerdown', (e) => {
+    if (isMobile()) return;
+    if (studioEl.classList.contains(collapsedClass)) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = panelEl.getBoundingClientRect().width;
+    const onMove = (ev) => {
+      const dx = side === 'left' ? ev.clientX - startX : startX - ev.clientX;
+      studioEl.style.setProperty(varName, Math.min(hi, Math.max(lo, startW + dx)) + 'px');
+    };
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      handle.removeEventListener('lostpointercapture', onUp);
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+    handle.addEventListener('lostpointercapture', onUp);
+    try { handle.setPointerCapture(e.pointerId); } catch (_) { /* pointer already gone */ }
+  });
+  return handle;
+}
+studioEl.append(makeDragHandle('left'), makeDragHandle('right'));
+
 // ---- mode nav: the side rail (desktop) and the bottom nav (mobile) ----
 function goMode(id) {
   studio.go(id, id === 'library' ? undefined : studio.library.getTemplateContext());

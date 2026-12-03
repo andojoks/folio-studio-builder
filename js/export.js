@@ -5,8 +5,8 @@ import { svgToPng } from './engine.js';
 
 export function pdfBytes(doc) { return doc.toPDF(); }
 
-export function svgBytes(doc, page = 0, { live = false } = {}) {
-  return doc.toSVG(page, { textMode: live ? 'text' : 'path' });
+export function svgBytes(doc, page = 0, { live = false, pretty = false } = {}) {
+  return doc.toSVG(page, { textMode: live ? 'text' : 'path', pretty });
 }
 
 export function svgsBytes(doc, { live = false } = {}) {

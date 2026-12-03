@@ -68,7 +68,7 @@ export class SvgMode {
   loadTemplate(name, data, theme) {
     const fullData = { ...Folio.template(name).sample, ...clone(data || {}) };
     const doc = Folio.fromTemplate(name, fullData, { fontRegistry: registry, ...(theme ? { theme } : {}) });
-    const svg = rebindSvg(svgBytes(doc, 0, { live: true }).replace(/^<\?xml[^>]*\?>\s*/, ''), fullData);
+    const svg = rebindSvg(svgBytes(doc, 0, { live: true, pretty: true }).replace(/^<\?xml[^>]*\?>\s*/, ''), fullData);
     this.load(svg, fullData, name);
     this.templateKey = templateKey(name, theme);
   }

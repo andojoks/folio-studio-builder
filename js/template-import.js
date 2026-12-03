@@ -108,7 +108,7 @@ export function rebindSvg(src, data) {
     for (const c of el.children || []) walk(c);
   };
   walk(root);
-  return root.toString();
+  return root.toString({ indent: '  ' });
 }
 
 // ---- affine transforms ---------------------------------------------------------------
