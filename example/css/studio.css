@@ -180,6 +180,9 @@ button { cursor: pointer; }
 #pageLabel { min-width: 48px; text-align: center; color: var(--muted); font-weight: 600; }
 #zoomLabel { min-width: 58px; }
 .viewport { position: relative; flex: 1; min-height: 0; background: var(--bg); background-image: radial-gradient(#d3d7e0 1px, transparent 1px); background-size: 18px 18px; }
+/* A palette item (or an image file) is being dragged over the stage: ring
+ * the paper so the user sees the drop will land on the page. */
+.viewport.drop-ok .paper { outline: 2px dashed var(--accent); outline-offset: 6px; }
 .scroll { position: absolute; inset: 0; overflow: auto; display: grid; padding: 36px; }
 .paper { position: relative; margin: auto; background: #fff; box-shadow: 0 2px 4px rgba(16, 24, 40, .1), 0 20px 50px rgba(16, 24, 40, .16); flex: none; border-radius: 2px; }
 .paper-svg { position: absolute; inset: 0; } .paper-svg > svg { width: 100%; height: 100%; display: block; }
@@ -281,7 +284,8 @@ details.item summary .t { flex: 1; overflow: hidden; text-overflow: ellipsis; wh
 
 /* ---- designer ---- */
 .palette { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 2px 14px 12px; }
-.palette button { display: grid; place-items: center; gap: 4px; padding: 10px 2px 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-md); font-size: 11px; color: var(--muted); font-weight: 600; }
+.palette button { display: grid; place-items: center; gap: 4px; padding: 10px 2px 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-md); font-size: 11px; color: var(--muted); font-weight: 600; cursor: grab; }
+.palette button:active { cursor: grabbing; }
 .palette button:hover { background: var(--accent-soft); color: var(--accent); border-color: #c8c4f7; }
 .palette button .ic svg { width: 21px; height: 21px; }
 /* ---- Elements tab (search + grouped palette) ---- */
@@ -315,9 +319,14 @@ details.item summary .t { flex: 1; overflow: hidden; text-overflow: ellipsis; wh
 .layer button:hover { color: var(--text); background: #fff; }
 .layer button.on { color: var(--accent); }
 .layer button .ic svg { width: 15px; height: 15px; }
-.pagelist { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 12px; align-items: center; }
-.pagelist button { min-width: 34px; height: 32px; border: 1px solid var(--line-2); background: #fff; border-radius: var(--r-sm); font-weight: 600; }
-.pagelist button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Pages tab: a gallery of rendered page mocks (like the Library's template
+ * cards), one card per page, stacked; the current page has the accent ring
+ * (.card.on). Cards are draggable to reorder — .dragging marks the card
+ * being dragged, .drop marks the drop target. */
+.pagelist { display: grid; gap: 12px; padding: 4px 14px 16px; }
+.page-card.dragging { opacity: .55; }
+.page-card.drop { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.page-actions { margin: 0; }
 .paint { border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px 6px; background: var(--panel-2); margin: 8px 0; }
 .stop { display: grid; grid-template-columns: 36px 1fr 58px 24px; gap: 8px; align-items: center; margin: 6px 0; }
 .swatch-prev { height: 18px; border-radius: 6px; border: 1px solid var(--line-2); margin: 6px 0 8px; }

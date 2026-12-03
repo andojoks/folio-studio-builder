@@ -325,6 +325,11 @@ export function mountDesignerUI(studio, els) {
       for (const def of items) {
         grid.append(h('button', {
           title: `Add ${def.label}`,
+          draggable: 'true',
+          ondragstart: (ev) => {
+            ev.dataTransfer.setData('application/x-folio-element', def.id);
+            ev.dataTransfer.effectAllowed = 'copy';
+          },
           onclick: async () => {
             // Image defs open a file picker (an image with no source renders
             // nothing); the def's fit/clip still apply — circle-crop defs
@@ -379,14 +384,44 @@ export function mountDesignerUI(studio, els) {
     });
     if (!els.length) box.append(h('p', { class: 'hint', style: { padding: '0 8px' } }, 'Empty page. Add objects above, or drop an image here.'));
   }
+  // ---- Pages tab: a gallery of rendered page mocks (like the Library's
+  // template cards) — click a card to show that page, drag a card onto
+  // another to reorder. The mocks re-render on every change (drawLeftParts
+  // runs on the designer's 'change' event), so they never go stale.
   function drawPages() {
     const box = dom.pages; if (!box || !d.project) return;
     clear(box);
-    d.pages.forEach((_, i) => box.append(h('button', { class: i === d.pageIndex ? 'on' : '', onclick: () => d.setPageIndex(i) }, i + 1)));
+    let svgs = [];
+    try { svgs = d.toSVGs().map(s => s.replace(/^<\?xml[^>]*\?>\s*/, '')); } catch { svgs = []; }
+    d.pages.forEach((p, i) => {
+      const n = p.elements ? p.elements.length : 0;
+      const th = h('div', { class: 'thumb' });
+      if (svgs[i]) th.innerHTML = svgs[i];
+      else th.append(h('span', { class: 'ph' }, 'No preview'));
+      const card = h('div', {
+        class: 'card page-card' + (i === d.pageIndex ? ' on' : ''),
+        draggable: 'true',
+        title: `Page ${i + 1} — click to show, drag to reorder`,
+        onclick: () => d.setPageIndex(i),
+      }, th, h('div', { class: 'meta' }, h('b', null, `Page ${i + 1}`), h('span', null, n === 0 ? 'Empty' : `${n} object${n === 1 ? '' : 's'}`)));
+      card.ondragstart = (ev) => { ev.dataTransfer.setData('text/plain', String(i)); ev.dataTransfer.effectAllowed = 'move'; card.classList.add('dragging'); };
+      card.ondragend = () => card.classList.remove('dragging');
+      card.ondragover = (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; card.classList.add('drop'); };
+      card.ondragleave = () => card.classList.remove('drop');
+      card.ondrop = (ev) => {
+        ev.preventDefault();
+        card.classList.remove('drop');
+        const from = parseInt(ev.dataTransfer.getData('text/plain'), 10);
+        if (Number.isNaN(from) || from === i) return;
+        d.movePage(from, i);
+      };
+      box.append(card);
+    });
     box.append(
-      btn('+', () => d.addPage(), 'icon'),
-      btn('Duplicate', () => d.duplicatePage(), 'sm'),
-      btn('Delete', () => d.deletePage(), 'sm danger'));
+      h('div', { class: 'btns page-actions' },
+        btn('+ Add page', () => d.addPage()),
+        btn('Duplicate', () => d.duplicatePage(), 'sm'),
+        btn('Delete', () => d.deletePage(), 'sm danger')));
   }
   function savedMap() { try { return JSON.parse(localStorage.getItem('folio-studio-saved') || '{}'); } catch { return {}; } }
   function projectSection() {
@@ -453,6 +488,21 @@ export function mountDesignerUI(studio, els) {
   on('history', updateUndoRedo);
   on('elements', () => drawPalette()); // a def was registered / unregistered
   on('requestImage', ({ id }) => { openGalleryModal((a) => d.replaceImage(id, a.src)); });
+  // A palette image def was dropped on the stage: open the file picker
+  // (same as click-to-add) and place the chosen image at the drop point.
+  // Cancelled picker adds nothing.
+  on('requestPaletteImage', async ({ def: defId, x, y }) => {
+    const def = d.getElementDef(defId);
+    if (!def) return;
+    const r = await pickFile('image/png,image/jpeg');
+    if (!r) return;
+    const e = await d.addImageFile(r.file, { x, y });
+    const upd = {};
+    if (def.defaults?.fit) upd.fit = def.defaults.fit;
+    if (def.defaults?.clip !== undefined) upd.clip = def.defaults.clip;
+    if (def.defaults?.clip === 'circle') { const s = Math.min(e.w, e.h); upd.w = s; upd.h = s; upd.x = Math.round(x - s / 2); upd.y = Math.round(y - s / 2); }
+    if (Object.keys(upd).length) { d.updateElement(e.id, upd); d.commit(); }
+  });
 
   drawLeftParts();
   buildInspector();

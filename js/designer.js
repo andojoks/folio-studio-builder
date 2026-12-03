@@ -6,7 +6,8 @@
 // history, selection and all pointer/keyboard interaction on the stage — but it
 // renders NO panels. The importer builds the palette, layers, inspector and
 // export UI from the getters below and the events ('change', 'selection',
-// 'render', 'history', 'status', 'toast', 'error'). All data the importer
+// 'render', 'history', 'status', 'toast', 'error', 'requestImage',
+// 'requestPaletteImage'). All data the importer
 // needs to hand in (images, fonts, files) arrives as values, never dialogs.
 import { registry, addCustomFont, fontFamilies, fontWeights } from './engine.js';
 import { buildDoc, newElement, newPage, newProject, PAGE_PRESETS, solid, polyPoints } from './model.js';
@@ -59,10 +60,24 @@ export class Designer {
     this._onZoom = () => { if (this.stage.overlay) this.drawOverlay(); };
     this._onDrop = (e) => {
       e.preventDefault();
+      this.stage.viewport.classList.remove('drop-ok');
+      const defId = e.dataTransfer.getData('application/x-folio-element');
+      if (defId) { this._dropPalette(defId, e); return; }
       const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/'));
       if (f) this.addImageFile(f);
     };
-    this._onDragOver = (e) => e.preventDefault();
+    this._onDragOver = (e) => {
+      e.preventDefault();
+      const types = [...e.dataTransfer.types];
+      if (types.includes('application/x-folio-element') || types.includes('Files')) {
+        e.dataTransfer.dropEffect = 'copy';
+        this.stage.viewport.classList.add('drop-ok');
+      }
+    };
+    this._onDragLeave = (e) => {
+      if (e.relatedTarget && this.stage.viewport.contains(e.relatedTarget)) return;
+      this.stage.viewport.classList.remove('drop-ok');
+    };
   }
 
   get emit() { return this.events.emit.bind(this.events); }
@@ -109,6 +124,7 @@ export class Designer {
     document.addEventListener('paste', this._onPaste);
     this.stage.viewport.addEventListener('drop', this._onDrop);
     this.stage.viewport.addEventListener('dragover', this._onDragOver);
+    this.stage.viewport.addEventListener('dragleave', this._onDragLeave);
     this.fullRefresh();
     this.stage.fit();
     setTimeout(() => this.stage.fit(), 60);
@@ -121,6 +137,7 @@ export class Designer {
     document.removeEventListener('paste', this._onPaste);
     this.stage.viewport.removeEventListener('drop', this._onDrop);
     this.stage.viewport.removeEventListener('dragover', this._onDragOver);
+    this.stage.viewport.removeEventListener('dragleave', this._onDragLeave);
     this.session = null; this.editing = null; this.sel = [];
     this.activated = false;
   }
@@ -204,6 +221,17 @@ export class Designer {
     if (this.P.pages.length < 2) { this.emit('toast', { message: 'A design needs at least one page' }); return; }
     this.P.pages.splice(this.pageIdx, 1);
     this.pageIdx = Math.max(0, this.pageIdx - 1); this.sel = [];
+    this.commit(); this.fullRefresh();
+  }
+  /** Move a page to a new position (drag-and-drop in the Pages tab). The
+   *  moved page becomes the current page. Dropping a page onto itself is
+   *  a no-op. */
+  movePage(from, to) {
+    const n = this.P.pages.length;
+    if (from < 0 || from >= n || to < 0 || to >= n || from === to) return;
+    const [p] = this.P.pages.splice(from, 1);
+    this.P.pages.splice(to, 0, p);
+    this.pageIdx = to; this.sel = [];
     this.commit(); this.fullRefresh();
   }
   setPageIndex(i) {
@@ -322,46 +350,68 @@ export class Designer {
   /** Defs in registration order (built-ins first, then custom ones). */
   listElements() { return [...this._elements.values()]; }
   getElementDef(id) { return this._elements.get(id) || null; }
-  /** Add a palette item by def id. Simple defs go through addElement (centred,
-   *  selected); factory defs run def.create(designer) and select what they
-   *  return. Returns the created element(s), or null for an unknown id. */
-  addElementFromDef(id) {
+  /** Add a palette item by def id. Simple defs go through addElement (centred
+   *  on the page, or on `at` — a {x, y} page point to centre on, e.g. a
+   *  palette drop); factory defs run def.create(designer) and select what they
+   *  return (the whole group re-centred on `at` when given). Returns the
+   *  created element(s), or null for an unknown id. */
+  addElementFromDef(id, at) {
     const def = this.getElementDef(id);
     if (!def) return null;
     if (typeof def.create === 'function') {
       const out = def.create(this);
       const els = (Array.isArray(out) ? out : out ? [out] : []).filter(Boolean);
       const ids = els.map(e => (typeof e === 'string' ? e : e.id)).filter(Boolean);
+      if (at && els.length) {
+        const box = this.groupBox(els);
+        const dx = round(at.x - (box.x0 + box.x1) / 2), dy = round(at.y - (box.y0 + box.y1) / 2);
+        for (const e of els) this.updateElement(e.id, { x: e.x + dx, y: e.y + dy });
+      }
       this.commit(); // capture any repositioning the factory did via updateElement
       if (ids.length) this.select(ids);
       return els;
     }
-    return this.addElement(def.type, { name: def.label, ...(def.defaults || {}) });
+    return this.addElement(def.type, { name: def.label, ...(def.defaults || {}) }, at ? { at } : {});
+  }
+  /** A palette item was dropped on the stage: add it centred on the drop
+   *  point (clamped to the page). Image defs need a file, so the importer
+   *  is asked for one ('requestPaletteImage', with the def id and the drop
+   *  point in page coordinates) instead of adding anything yet. */
+  _dropPalette(defId, e) {
+    const def = this.getElementDef(defId);
+    if (!def) return;
+    const p = this.stage.toPage(e);
+    const at = { x: Math.max(0, Math.min(this.P.width, p.x)), y: Math.max(0, Math.min(this.P.height, p.y)) };
+    if (def.type === 'image') { this.emit('requestPaletteImage', { def: def.id, x: at.x, y: at.y }); return; }
+    this.addElementFromDef(def.id, at);
   }
 
   // ---- element mutations ----------------------------------------------------------------------
-  /** Add one element, centred on the page and selected. `opts.commit === false`
-   *  skips the history commit — used by compound factories so a multi-part
-   *  add records a single history entry (addElementFromDef commits once). */
+  /** Add one element, centred on the page — or on `opts.at`, a {x, y} page
+   *  point to centre on (e.g. a palette drop) — and selected.
+   *  `opts.commit === false` skips the history commit — used by compound
+   *  factories so a multi-part add records a single history entry
+   *  (addElementFromDef commits once). */
   addElement(type, over = {}, opts = {}) {
     const e = newElement(type, over);
-    e.x = round((this.P.width - e.w) / 2);
-    e.y = round((this.P.height - Math.max(e.h, 40)) / 2);
+    if (opts.at) { e.x = round(opts.at.x - e.w / 2); e.y = round(opts.at.y - e.h / 2); }
+    else { e.x = round((this.P.width - e.w) / 2); e.y = round((this.P.height - Math.max(e.h, 40)) / 2); }
     this.cur().elements.push(e);
     if (opts.commit !== false) this.commit();
     this.select([e.id]); this.schedule();
     return e;
   }
-  /** Add an image from a File (decodes it to size it, capped at 420px). */
-  async addImageFile(file) {
+  /** Add an image from a File (decodes it to size it, capped at 420px).
+   *  `at` is an optional {x, y} page point to centre on (palette drop). */
+  async addImageFile(file, at) {
     const dataURL = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
     const img = new Image(); img.src = dataURL; await img.decode();
     const s = Math.min(1, 420 / img.width, 420 / img.height);
-    return this.addImage(dataURL, file.name.replace(/\.[^.]+$/, ''), round(img.width * s), round(img.height * s));
+    return this.addImage(dataURL, file.name.replace(/\.[^.]+$/, ''), round(img.width * s), round(img.height * s), at);
   }
   /** Add an image from a data URL with explicit size. */
-  addImage(dataURL, name, w, h) {
-    return this.addElement('image', { src: dataURL, w, h, name });
+  addImage(dataURL, name, w, h, at) {
+    return this.addElement('image', { src: dataURL, w, h, name }, at ? { at } : {});
   }
   /** Replace an element's image from a data URL. */
   replaceImage(id, dataURL) {
