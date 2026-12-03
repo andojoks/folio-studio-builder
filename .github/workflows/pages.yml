@@ -29,6 +29,8 @@ jobs:
           node-version: 20
       - name: Install dependencies (vendors the engine)
         run: npm ci
+      - name: Test (gates the deploy)
+        run: npm test
       - name: Stage the site
         run: |
           mkdir -p _site
