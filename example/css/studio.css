@@ -96,12 +96,15 @@ button { cursor: pointer; }
   .studio.hide-right { grid-template-columns: var(--rail-w) var(--left-w, 300px) minmax(0, 1fr) 0; }
   .studio.hide-right .panel.right { border-left-width: 0; visibility: hidden; }
   .studio.hide-left.hide-right { grid-template-columns: var(--rail-w) 0 minmax(0, 1fr) 0; }
-  /* Draggable panel widths (desktop only): a thin handle straddling the
-   * inner border of each side panel. Invisible until hovered, then a subtle
-   * accent grip. Hidden while its panel is collapsed. */
-  .drag-handle { position: absolute; top: 0; bottom: 0; width: 7px; margin-left: -3px; cursor: ew-resize; z-index: 40; background: transparent; }
+  /* Draggable panel widths (desktop only): a handle sitting in the stage
+   * just inside each panel's inner border. It lives fully in the stage
+   * (not straddling the border) because the left panel's vertical
+   * scrollbar sits on its inner border and would cover a straddling
+   * handle. Invisible until hovered, then a subtle accent grip. Hidden
+   * while its panel is collapsed. */
+  .drag-handle { position: absolute; top: 0; bottom: 0; width: 10px; cursor: ew-resize; z-index: 45; background: transparent; }
   .drag-handle.left { left: calc(var(--rail-w) + var(--left-w, 300px)); }
-  .drag-handle.right { left: calc(100% - var(--right-w, 320px)); }
+  .drag-handle.right { left: calc(100% - var(--right-w, 320px) - 10px); }
   .drag-handle::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 2px; height: 48px; border-radius: 2px; background: var(--accent); opacity: 0; transition: opacity .12s; }
   .drag-handle:hover { background: var(--accent-ring); }
   .drag-handle:hover::after { opacity: 1; }
