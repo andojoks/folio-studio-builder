@@ -129,6 +129,12 @@ button { cursor: pointer; }
  * and has no tooltip (it is built separately, not via tabs()). */
 @media (min-width: 901px) {
   .rail { overflow: visible; }
+  /* The rail is a grid item with no positioning of its own, so its tooltip
+   * (which hangs over the left panel) lost the stacking contest against the
+   * panel's sticky tab bar (.tabs, z-index 3) and rendered underneath it.
+   * Give the rail its own stacking context above the panels. 60 stays below
+   * the transient overlays that must remain on top (.toast 80, .asset-modal-back 90). */
+  .rail { position: relative; z-index: 60; }
   .rail .tabs button { position: relative; padding: 10px 2px; }
   .rail .tabs button .tab-label { display: none; }
   .rail .tabs button::after {
@@ -302,9 +308,21 @@ details.item summary .t { flex: 1; overflow: hidden; text-overflow: ellipsis; wh
 .paint { border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px 6px; background: var(--panel-2); margin: 8px 0; }
 .stop { display: grid; grid-template-columns: 36px 1fr 58px 24px; gap: 8px; align-items: center; margin: 6px 0; }
 .swatch-prev { height: 18px; border-radius: 6px; border: 1px solid var(--line-2); margin: 6px 0 8px; }
-.align-bar { display: flex; gap: 4px; margin: 8px 0; }
-.align-bar button { flex: 1; padding: 6px 0; background: #fff; border: 1px solid var(--line-2); border-radius: var(--r-sm); font-size: 11px; font-weight: 700; }
-.align-bar button:hover { background: var(--accent-soft); }
+/* Alignment toolbar (Design tab, single + multi selection): one compact row
+ * of square icon buttons in two segmented groups — horizontal, then vertical.
+ * Figma-style: each group reads as one toolbar; the button hover is visible
+ * against the group's panel background. */
+.align-bar { display: flex; gap: 8px; margin: 8px 0; align-items: center; }
+.align-group { display: flex; gap: 2px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px; }
+.align-bar .icon-btn { min-width: 28px; height: 28px; padding: 0; }
+.align-bar .icon-btn:hover { background: #fff; border-color: var(--line-2); }
+.align-bar .icon-btn .ic svg { width: 16px; height: 16px; }
+/* Compact position/size block (Design tab): a 2×2 grid of tiny labelled
+ * number fields — X/Y on the first row, W/H on the second. */
+.pos-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.pos-field { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pos-field .pos-label { flex: none; width: 12px; text-align: center; font-size: 11px; font-weight: 700; color: var(--muted); }
+.pos-field input { flex: 1; min-width: 0; }
 .kbd { background: #f1f2f6; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 11px; }
 
 /* ---- code / spec editors ---- */

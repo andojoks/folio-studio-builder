@@ -154,15 +154,35 @@ export function mountDesignerUI(studio, els) {
       row('Padding', nf(() => e.padding, (v) => { e.padding = Math.max(0, v); }))));
     return box;
   }
+  // Alignment toolbar: one compact row of 6 icon buttons (Figma-style),
+  // grouped into horizontal (left / centre / right) then vertical
+  // (top / middle / bottom). Same buttons for single and multi selection.
+  const ALIGN_BTNS = [
+    ['left', 'alignLeft', 'Align left'],
+    ['hcenter', 'alignHorizontalCenter', 'Align horizontal centre'],
+    ['right', 'alignRight', 'Align right'],
+    ['top', 'alignTop', 'Align top'],
+    ['vcenter', 'alignVerticalCenter', 'Align vertical centre'],
+    ['bottom', 'alignBottom', 'Align bottom'],
+  ];
+  const alignBar = () => h('div', { class: 'align-bar' },
+    h('div', { class: 'align-group' }, ALIGN_BTNS.slice(0, 3).map(([k, icon, title]) => iconBtn(icon, () => d.align(k), { title }))),
+    h('div', { class: 'align-group' }, ALIGN_BTNS.slice(3).map(([k, icon, title]) => iconBtn(icon, () => d.align(k), { title }))));
+  // Compact position/size field: a tiny label + number input (Figma-style).
+  const posField = (label, input) => h('div', { class: 'pos-field' }, h('span', { class: 'pos-label' }, label), input);
+
   function elementInspector(e) {
     const root = h('div');
     root.append(section(e.type[0].toUpperCase() + e.type.slice(1),
       row('Name', tf(() => e.name, (v) => { e.name = v; })),
-      h('div', { class: 'two-col' }, row('X', nf(() => e.x, (v) => { e.x = v; })), row('Y', nf(() => e.y, (v) => { e.y = v; }))),
-      h('div', { class: 'two-col' }, row('W', nf(() => e.w, (v) => { e.w = Math.max(1, v); })), e.type === 'line' || (e.type === 'text' && e.autoH) ? h('span') : row('H', nf(() => e.h, (v) => { e.h = Math.max(1, v); }))),
+      h('div', { class: 'pos-grid' },
+        posField('X', nf(() => e.x, (v) => { e.x = v; })),
+        posField('Y', nf(() => e.y, (v) => { e.y = v; })),
+        posField('W', nf(() => e.w, (v) => { e.w = Math.max(1, v); })),
+        e.type === 'line' || (e.type === 'text' && e.autoH) ? h('span') : posField('H', nf(() => e.h, (v) => { e.h = Math.max(1, v); }))),
       row('Rotate', nf(() => e.rotate || 0, (v) => { e.rotate = v; }, { step: 1 })),
       row('Opacity', rf(() => e.opacity, (v) => { e.opacity = v; }, { min: 0, max: 1, step: 0.01 })),
-      h('div', { class: 'align-bar' }, [['left', '⇤'], ['hcenter', '↔'], ['right', '⇥'], ['top', '⤒'], ['vcenter', '↕'], ['bottom', '⤓']].map(([k, l]) => h('button', { title: 'Align to page: ' + k, onclick: () => d.align(k) }, l)))));
+      alignBar()));
     if (e.type === 'text') root.append(textProps(e));
     else if (e.type === 'table') root.append(tableProps(e));
     else if (e.type === 'image') {
@@ -224,8 +244,7 @@ export function mountDesignerUI(studio, els) {
   }
   function multiInspector() {
     return h('div', null, section(`${d.selection.length} objects selected`,
-      h('div', { class: 'align-bar' }, [['left', 'Left'], ['hcenter', 'Center'], ['right', 'Right']].map(([k, l]) => h('button', { onclick: () => d.align(k) }, l))),
-      h('div', { class: 'align-bar' }, [['top', 'Top'], ['vcenter', 'Middle'], ['bottom', 'Bottom']].map(([k, l]) => h('button', { onclick: () => d.align(k) }, l))),
+      alignBar(),
       h('div', { class: 'btns' }, btn('Duplicate', () => d.duplicate(), 'sm'), btn('Delete', () => d.deleteElements(), 'sm danger'), btn('To front', () => d.order('front'), 'sm'), btn('To back', () => d.order('back'), 'sm'))));
   }
   function dataTab() {
@@ -243,8 +262,9 @@ export function mountDesignerUI(studio, els) {
       btn('Project .json', () => download(`${d.slug}.folio.json`, d.toProjectJSON(), 'application/json'))
     ];
     return h('div', null, exportPanel({ exporter: d, extras }),
-      h('div', { class: 'p-body' }, h('p', { class: 'hint' }, h('b', null, 'Template .js'), ' = a Folio template module (register it with Folio.registerTemplate). ',
-        h('b', null, 'SVG template'), ' = plain SVG with {{placeholders}} for Folio.fromSVG(svg, data) (tables are baked in).')));
+      section('About these files',
+        h('p', { class: 'hint' }, h('b', null, 'Template .js'), ' = a Folio template module (register it with Folio.registerTemplate). ',
+          h('b', null, 'SVG template'), ' = plain SVG with {{placeholders}} for Folio.fromSVG(svg, data) (tables are baked in).')));
   }
   function buildInspector() {
     fields = [];
